@@ -1,0 +1,12 @@
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.apk
+.gradle/
+.kotlin/
+.idea/
+build/
+app/src/main/jniLibs/
+tools/ages/*.tsv
+__pycache__/

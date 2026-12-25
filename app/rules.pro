@@ -1,0 +1,5 @@
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-dontwarn org.slf4j.**
+-dontwarn okhttp3.internal.platform.**
+-keepattributes SourceFile,LineNumberTable
+-keep class org.videolan.libvlc.** { *; }
