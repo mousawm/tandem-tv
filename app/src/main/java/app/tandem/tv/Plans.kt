@@ -178,7 +178,7 @@ class Recorder : Service() {
         rows("Coming up", coming); rows("Recorded", done)
     }
     sel?.let { id -> val p = app.plans.get(id) ?: run { sel = null; return@let }
-        if (sure) Confirm("Delete “${p.name.raw}”?", "The recording is removed from the drive.", "Delete", { sure = false }) { app.plans.drop(p); sel = null }
+        if (sure) Step({ sure = false }) { Confirm("Delete “${p.name.raw}”?", "The recording is removed from the drive.", "Delete", { sure = false }) { app.plans.drop(p); sel = null } }
         else Pick(p.name.raw, listOfNotNull(
             if (p.file.isNotEmpty() && !gone(p) && p.size > 0) Item(if (p.state == "now") "Watch what's recorded" else if (p.place > 30_000) "Go on from ${clock(p.place)}" else "Watch") { sel = null; play(p) } else null,
             if (p.state == "done" && p.place > 30_000 && !gone(p)) Item("Start over") { sel = null; play(p.copy(place = 0)) } else null,

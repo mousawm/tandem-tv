@@ -17,6 +17,8 @@ data class Title(
     val year: String = "", val rating: String = "", val about: String = "", val genres: List<String> = emptyList(),
 ) {
     val key get() = "$type/$id"
+    /** Trakt, Simkl and MyAnimeList send little more than a name. This adds what an add-on knows. */
+    fun with(m: Title) = copy(poster = poster.ifEmpty { m.poster }, background = background.ifEmpty { m.background }, logo = logo.ifEmpty { m.logo }, year = m.year.ifEmpty { year }, rating = m.rating.ifEmpty { rating }, about = m.about.ifEmpty { about }, genres = m.genres.ifEmpty { genres })
     fun json(): JSONObject = JSONObject().put("type", type).put("id", id).put("name", name).put("poster", poster)
         .put("background", background).put("logo", logo).put("releaseInfo", year).put("imdbRating", rating).put("description", about).put("genres", JSONArray(genres))
 

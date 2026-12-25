@@ -82,7 +82,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
                 item { Btn(when { current != null && e.resuming -> "Resume ${current.code}"; current != null -> "Play ${current.code}"; e.resuming -> "Resume"; else -> "Play" }, { go(current) }, key = "play", icon = "play", main = true, first = true) }
                 item { Btn(if (e.watchlist) "In watchlist" else "Watchlist", { app.library.setWatchlist(t, !e.watchlist) }, key = "wish", icon = if (e.watchlist) "check" else "plus") }
                 if (m != null && m.episodes.size > 1) item { Btn("Random episode", { go(m.episodes.filter { it.season > 0 && it.out() }.randomOrNull()) }) }
-                if (clips.isNotEmpty() && kid?.trailers != false) item { Btn(if (clips.size == 1) "Trailer" else "Trailers", { if (clips.size > 1) nav.go(Route.Clips(t, clips)) else if (!watchClip(context, clips[0])) bad = NO_YOUTUBE }, key = "clips") }
+                if (clips.isNotEmpty() && kid?.trailers != false) item { Btn(if (clips.size == 1) "Trailer" else "Trailers", { if (clips.size > 1) nav.go(Route.Clips(t, clips)) else if (!nav.watch(context, clips[0])) bad = NO_YOUTUBE }, key = "clips") }
                 if (app.profiles.list.size > 1 && kid == null) item { Btn(app.profiles.list.filter { it.id in app.together }.joinToString(" and ") { it.name }.let { if (it.isEmpty()) "Watch together" else "With $it" }, { with = true }, key = "with") }
                 item { Btn("More", { more = true }, icon = "more") }
             } } }
@@ -217,11 +217,11 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     }; life.lifecycle.addObserver(w); onDispose { life.lifecycle.removeObserver(w) } }
     fun launchIt(r: PlayRequest) {
         // Only Tandem's own players can count a child's time and stop when it's up.
-        val how = (r.via ?: s[P.player]).let { if (app.profile?.let { p -> p.age > 0 && p.kid.timed } == true && it != "vlc") "in" else it }; val kodi = how == "kodi"
+        val how = (r.via ?: s.player(r.title)).let { if (app.profile?.let { p -> p.age > 0 && p.kid.timed } == true && it != "vlc") "in" else it }; val kodi = how == "kodi"
         if (r.on != null) { nav.go(Route.Remote(r)); return }
         if (how == "in" || how == "vlc") { nav.go(Route.Play(r)); return }
         if (kodi && OtherApps.kodi(app).isEmpty()) { error = "Kodi isn't installed on this TV. Install it from the Play Store, or choose another player in Settings, under Playback."; stage = "error"; return }
-        val apps = if (kodi) emptyList() else OtherApps.list(context); val pkg = if (kodi) "" else (if (how.startsWith("app:")) how.drop(4) else s.raw("out.app").orEmpty()).takeIf { p -> apps.any { it.pkg == p } } ?: apps.singleOrNull()?.pkg.orEmpty()
+        val apps = if (kodi) emptyList() else OtherApps.list(context); val pkg = if (kodi) "" else (if (how.startsWith("app:")) how.drop(4) else s.raw(s.otherApp(r.title)).orEmpty()).takeIf { p -> apps.any { it.pkg == p } } ?: apps.singleOrNull()?.pkg.orEmpty()
         if (!kodi && apps.isEmpty()) { error = "No other video player is installed. Install one, or choose ExoPlayer or VLC in Settings, under Playback."; stage = "error"; return }
         if (!kodi && pkg.isEmpty()) { stage = "which"; return }
         nav.corner = null; stage = "opening"; waiting = null; scope.launch {
@@ -256,7 +256,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
         "resume" -> { val p = app.library[r.title].videos[r.video]!!; Pick("Pick up where you left off?", listOf(Item(if (p.dur == 100_000L) "Resume at ${(p.part * 100).toInt()}%" else "Resume at ${clock(p.pos)}") { launchIt(r) }, Item("Start over") { launchIt(r.copy(from = 0)) }), { stage = "" }) }
         "opening" -> Panel({ stage = ""; scope.coroutineContext[Job]?.cancelChildren(); done() }) { T("Opening", size = 20, weight = FontWeight.SemiBold); T(waiting?.let { if (it.ready) "Filling the buffer, $filled%" else "Found ${it.known} people sharing this" } ?: "Starting the torrent engine", color = C.dust); Spacer(Modifier.height(12.dp)); Btn("Cancel", { stage = ""; scope.coroutineContext[Job]?.cancelChildren(); done() }, first = true) }
         "next" -> Panel({ stage = "" }) { T("Next episode", size = 20, weight = FontWeight.SemiBold); T("Looking for sources", color = C.dust); Spacer(Modifier.height(12.dp)); Btn("Cancel", { stage = "" }, first = true) }
-        "which" -> Pick("Which player?", OtherApps.list(context).map { a -> Item(a.name.raw) { s.put("out.app", a.pkg); launchIt(r) } }, { stage = ""; done() }, "Tandem remembers it. You can change it in Settings, under Playback.", keep = true)
+        "which" -> Pick("Which player?", OtherApps.list(context).map { a -> Item(a.name.raw) { s.put(s.otherApp(r.title), a.pkg); launchIt(r) } }, { stage = ""; done() }, "Tandem remembers it. You can change it in Settings, under Playback.", keep = true)
         "error" -> Confirm("This didn't open", error, "OK", { stage = ""; done() }, no = "Close") {}
     }
     return { step(it, 0) }

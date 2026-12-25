@@ -33,7 +33,7 @@ fun link(s: Source): String = when {
 @Composable fun SourceMenu(app: App, x: Source, minutes: Int, request: PlayRequest, play: (PlayRequest) -> Unit, onClose: () -> Unit) {
     var sub by remember { mutableStateOf("") }; val context = LocalContext.current; val playable = x.torrent || x.url.isNotEmpty()
     fun via(how: String) { onClose(); play(request.copy(via = how, vlc = if (how == "in" || how == "vlc") how == "vlc" else null)) }
-    when (sub) {
+    Step(if (sub.isEmpty()) null else ({ sub = "" })) { when (sub) {
         "" -> Pick(x.called(listOfNotNull(request.title.name, request.episode?.code).joinToString("  ")).raw, buildList {
             add(Item("Play") { onClose(); play(request) })
             if (playable) {
@@ -49,7 +49,7 @@ fun link(s: Source): String = when {
         "speed" -> SpeedPanel(app, x, minutes, request, onClose)
         "copied" -> Confirm("Link copied", "Other apps on this TV can paste it now.", "OK", onClose, no = "Close") {}
         "code" -> Panel(onClose, 420.dp) { T("Scan with your phone", size = 20, weight = FontWeight.SemiBold); T(if (x.torrent) "It opens in a torrent app on your phone." else "It opens in your phone's browser.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); Qr(link(x), 240.dp); Spacer(Modifier.height(14.dp)); Btn("Close", onClose, first = true) }
-    }
+    } }
 }
 
 @Composable private fun SpeedPanel(app: App, x: Source, minutes: Int, r: PlayRequest, onClose: () -> Unit) {
@@ -100,7 +100,7 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
     val found = remember { mutableStateMapOf<String, Device>() }; var adding by remember { mutableStateOf(false) }; var slow by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { val f = Finder(app) { d -> app.onMain { found[d.key] = d } }; f.start(); onDispose { f.stop() } }
     LaunchedEffect(Unit) { delay(6000); slow = true }
-    if (adding) { AddDevice(app, onClose, onPick); return }
+    if (adding) { Step({ adding = false }) { AddDevice(app, onClose, onPick) }; return }
     val saved = Device.saved(app.settings); val list = saved + found.values.filter { d -> saved.none { it.key == d.key } }.sortedBy { it.name }
     Pick("Play on", list.map { d -> Item(d.name, note = if (d.name.startsWith(d.what)) "" else d.what) { onPick(d) } } + Item("Add by address") { adding = true }, onClose,
         if (list.isEmpty()) (if (slow) "Nothing answered. Check that it's on and on the same network, or add it by address." else "Looking for devices") else "", keep = true)
@@ -114,11 +114,11 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
     fun closing() { val n = at[0]; scope.launch { delay(80); if (at[0] == n) onClose() } }
     fun done(x: Device) { at[0]++; Device.save(app.settings, x); onAdded(x) }
     when {
-        bad -> Confirm("That isn't an address", "It looks like 192.168.1.20, which the device shows in its network settings.", "Try again", ::closing) { at[0]++; bad = false }
+        bad -> Step({ at[0]++; bad = false }) { Confirm("That isn't an address", "It looks like 192.168.1.20, which the device shows in its network settings.", "Try again", ::closing) { at[0]++; bad = false } }
         kind.isEmpty() -> Pick("What is it?", listOf(Item("Kodi", note = "Turn on remote control via HTTP in Kodi's settings, under Services and Control") { kind = "kodi" }, Item("Chromecast") { kind = "cast" }), onClose, keep = true)
-        d == null -> key("address") { Ask(if (kind == "kodi") "Kodi's address" else "Chromecast's address", "192.168.1.20", ::closing, help = if (kind == "kodi") "Add a port after a colon if you changed it from 8080." else "", save = "Next") { v -> at[0]++; val x = Device.typed(kind, v); if (x == null) bad = true else if (kind == "kodi") d = x else done(x) } }
-        user == null -> key("user") { Ask("Kodi's user name", "kodi", ::closing, "kodi", "From the same page in Kodi's settings.", "Next") { at[0]++; user = it.trim() } }
-        else -> key("pass") { Ask("Kodi's password", "Password", ::closing, help = "Leave it empty if Kodi doesn't ask for one.", secret = true) { done(d!!.copy(user = if (it.isEmpty() && user == "kodi") "" else user!!, pass = it)) } }
+        d == null -> key("address") { Step({ at[0]++; kind = "" }) { Ask(if (kind == "kodi") "Kodi's address" else "Chromecast's address", "192.168.1.20", ::closing, help = if (kind == "kodi") "Add a port after a colon if you changed it from 8080." else "", save = "Next") { v -> at[0]++; val x = Device.typed(kind, v); if (x == null) bad = true else if (kind == "kodi") d = x else done(x) } } }
+        user == null -> key("user") { Step({ at[0]++; d = null }) { Ask("Kodi's user name", "kodi", ::closing, "kodi", "From the same page in Kodi's settings.", "Next") { at[0]++; user = it.trim() } } }
+        else -> key("pass") { Step({ at[0]++; user = null }) { Ask("Kodi's password", "Password", ::closing, help = "Leave it empty if Kodi doesn't ask for one.", secret = true) { done(d!!.copy(user = if (it.isEmpty() && user == "kodi") "" else user!!, pass = it)) } } }
     }
 }
 
@@ -196,19 +196,22 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
     if (ask) Confirm("Stop playing on ${d.name}?", "Your place is saved.", "Stop", { ask = false }, no = "Keep playing", act = onExit)
 }
 
-fun watchClip(context: Context, c: Clip): Boolean = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(c.url))) }.isSuccess
+/** Newer TVs may send a web link to a stand-in that only says there's no app for it, even with YouTube there. YouTube is then asked by name. */
+fun watchClip(context: Context, c: Clip): Boolean = Intent(Intent.ACTION_VIEW, Uri.parse(c.url)).let { i ->
+    if (i.resolveActivity(context.packageManager)?.packageName?.endsWith("packagestubs") == true) i.setPackage("com.google.android.youtube.tv")
+    runCatching { context.startActivity(i) }.isSuccess }
 const val NO_YOUTUBE = "Install YouTube on this TV to watch trailers."
 
-@Composable fun ClipsScreen(title: Title, clips: List<Clip>) {
+@Composable fun ClipsScreen(nav: Nav, title: Title, clips: List<Clip>) {
     val context = LocalContext.current; var bad by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         Backdrop(title)
         Column(Modifier.padding(top = 36.dp)) {
             T(title.name, Modifier.padding(horizontal = 48.dp), 26, FontWeight.Bold, lines = 1)
-            T(if (bad) NO_YOUTUBE else "${clips.size} trailers and clips. They open in YouTube.", Modifier.padding(48.dp, 4.dp), 14, color = if (bad) C.bad else C.dust)
+            T(if (bad) NO_YOUTUBE else if ((context.applicationContext as App).settings[P.trailers] == "out") "${clips.size} trailers and clips. They open in YouTube." else "${clips.size} trailers and clips", Modifier.padding(48.dp, 4.dp), 14, color = if (bad) C.bad else C.dust)
             LazyVerticalGrid(GridCells.Adaptive(210.dp), contentPadding = PaddingValues(48.dp, 14.dp, 48.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 itemsIndexed(clips, key = { _, c -> c.id }) { i, c -> Column {
-                    Press("clip${c.id}", { bad = !watchClip(context, c) }, Modifier.fillMaxWidth().aspectRatio(16 / 9f), first = i == 0, round = 5.dp, grow = 1.05f, back = C.fold, ring = true, label = c.name) { AsyncImage(c.still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    Press("clip${c.id}", { bad = !nav.watch(context, c) }, Modifier.fillMaxWidth().aspectRatio(16 / 9f), first = i == 0, round = 5.dp, grow = 1.05f, back = C.fold, ring = true, label = c.name) { AsyncImage(c.still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     Spacer(Modifier.height(8.dp)); T(c.name, size = 14, lines = 2); if (!c.name.startsWith(c.kind)) T(c.kind, size = 13, color = C.dust, lines = 1)
                 } }
             }

@@ -81,7 +81,7 @@ class Library(private val file: File, private val scope: CoroutineScope) {
 
     fun change(t: Title, f: (Entry) -> Entry) {
         val old = this[t]
-        val best = if (t.poster.isNotEmpty() || old.title.poster.isEmpty()) t else old.title
+        val best = if (t.about.isEmpty() && old.title.about.isNotEmpty()) old.title.with(t) else if (t.poster.isNotEmpty() || old.title.poster.isEmpty()) t else old.title
         val e = f(old.copy(title = best))
         if (e.empty) entries.remove(t.key) else entries[t.key] = e
         save()
@@ -92,6 +92,8 @@ class Library(private val file: File, private val scope: CoroutineScope) {
         if (tell) onWatchlist(t, on)
     }
 
+    /** Keeps the details that were missing. Nothing the accounts need to hear about. */
+    fun fill(t: Title) { val e = entries[t.key] ?: return; if (e.title != t) { entries[t.key] = e.copy(title = t); save() } }
     fun rate(t: Title, n: Int) { change(t) { it.copy(mine = n) }; onRated(t, n) }
 
     fun progress(t: Title, ep: Episode?, video: String, pos: Long, dur: Long, watchedAt: Int, from: Source?, meta: Meta?): Boolean {

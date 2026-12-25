@@ -94,6 +94,16 @@ private class SafePin(private val list: PinnableContainer) : PinnableContainer {
     override fun pin(): PinnableContainer.PinnedHandle = try { list.pin() } catch (e: IllegalStateException) { PinnableContainer.PinnedHandle { } }
 }
 
+/** A held OK button keeps sending presses, also to a menu that opened meanwhile. Only a press that began on a button counts for it. */
+private class OwnPress {
+    private var began = false
+    fun other(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        val n = e.nativeKeyEvent; if (n.keyCode !in setOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_SPACE)) return false
+        if (n.action == android.view.KeyEvent.ACTION_DOWN) { if (n.repeatCount == 0) began = true; return !began }
+        return !began.also { began = false }
+    }
+}
+
 /** The one focusable, clickable surface everything interactive is built on. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun Press(
@@ -113,6 +123,7 @@ private class SafePin(private val list: PinnableContainer) : PinnableContainer {
         modifier.scale(scale).focusRequester(ask).onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (focused) { if (Keys.moved > memory.born) memory.claimed = true; if (memory.claimed) memory.last = key; onFocus() } } }
             .clip(shape).background(if (focused && !ring) backFocused else back).then(if (ring && focused) Modifier.border(3.dp, LocalAccent.current, shape) else Modifier)
             .then(tr(label.orEmpty()).let { l -> Modifier.semantics { role = Role.Button; if (l.isNotEmpty()) contentDescription = l; if (on != null) selected = on } })
+            .onPreviewKeyEvent(remember { OwnPress() }::other)
             .combinedClickable(onLongClick = onLong, onClick = onClick),
     ) { content(focused) } }
 }
@@ -196,7 +207,7 @@ private object Trim : coil3.transform.Transformation() {
 
 /** A film's own lettering, or its name when there's none or it can't be read against this background. */
 @Composable fun NameArt(t: Title, height: Dp, size: Int, modifier: Modifier = Modifier) {
-    var ok by remember(t.key) { mutableStateOf(t.logo.isNotEmpty() && !t.live) }; val behind = C.curtain
+    var ok by remember(t.key, t.logo) { mutableStateOf(t.logo.isNotEmpty() && !t.live) }; val behind = C.curtain
     Box(modifier.height(height).semantics { heading() }, Alignment.CenterStart) {
         if (ok) AsyncImage(coil3.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(t.logo).allowHardware(false).size(640).transformations(Trim).build(), t.name, Modifier.height(height).widthIn(max = 340.dp), alignment = Alignment.CenterStart, contentScale = ContentScale.Fit, onState = { s ->
             if (s is coil3.compose.AsyncImagePainter.State.Error) ok = false
@@ -226,11 +237,23 @@ fun fade(vararg stops: Pair<Float, Color>) = Brush.horizontalGradient(*(if (Lang
 /** Has a screen reader say a line that changes by itself. */
 fun Modifier.spoken() = semantics { liveRegion = LiveRegionMode.Polite }
 
-/** `name` is what a screen reader says when it opens. */
-@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", content: @Composable ColumnScope.() -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
-    BackHandler(onBack = onClose)
-    Reading { FocusScope { Column(Modifier.width(width).heightIn(max = 470.dp).clip(RoundedCornerShape(10.dp)).background(C.fold).then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).padding(24.dp), content = content) } }
+private val LocalStep = compositionLocalOf<(() -> Unit)?> { null }
+/** For a menu opened from another one: Back goes to that one, not all the way out. */
+@Composable fun Step(back: (() -> Unit)?, content: @Composable () -> Unit) = CompositionLocalProvider(LocalStep provides back, content = content)
+/** What was chosen in each list, so stepping back lands on the same line. */
+private object Trail {
+    private val at = HashMap<String, Int>(); private var back = 0L
+    fun chose(list: String, i: Int) { at[list] = i }
+    fun stepBack() { back = android.os.SystemClock.uptimeMillis() }
+    fun take(list: String): Int? = at[list].takeIf { android.os.SystemClock.uptimeMillis() - back < 600 }.also { back = 0 }
 }
+@Composable private fun leaving(onClose: () -> Unit): () -> Unit = LocalStep.current?.let { s -> { Trail.stepBack(); s() } } ?: onClose
+
+/** `name` is what a screen reader says when it opens. */
+@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", content: @Composable ColumnScope.() -> Unit) { val leave = leaving(onClose); Dialog(leave, DialogProperties(usePlatformDefaultWidth = false)) {
+    BackHandler(onBack = leave)
+    Step(null) { Reading { FocusScope { Column(Modifier.width(width).heightIn(max = 470.dp).clip(RoundedCornerShape(10.dp)).background(C.fold).then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).padding(24.dp), content = content) } } }
+} }
 
 class Item(val label: String, val chosen: Boolean = false, val note: String = "", val act: () -> Unit)
 
@@ -239,11 +262,11 @@ class Item(val label: String, val chosen: Boolean = false, val note: String = ""
     T(title, size = 20, weight = FontWeight.SemiBold, lines = 2)
     if (help.isNotEmpty()) T(help, Modifier.padding(top = 4.dp), 14, color = C.dust)
     Spacer(Modifier.height(14.dp))
-    val start = items.indexOfFirst { it.chosen }.coerceAtLeast(0)
+    val was = remember { Trail.take("$title|$help") }; val start = was?.takeIf { it in items.indices } ?: items.indexOfFirst { it.chosen }.coerceAtLeast(0)
     val state = androidx.compose.foundation.lazy.rememberLazyListState((start - 2).coerceAtLeast(0))
     LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(items) { i, it ->
-            Press("pick$i", { if (!keep) onClose(); it.act() }, Modifier.fillMaxWidth(), first = i == start, on = if (items.any { x -> x.chosen }) it.chosen else null) { f ->
+            Press("pick$i", { Trail.chose("$title|$help", i); if (!keep) onClose(); it.act() }, Modifier.fillMaxWidth(), first = i == start, on = if (items.any { x -> x.chosen }) it.chosen else null) { f ->
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(26.dp)) { if (it.chosen) Icon("check", if (f) C.ink else LocalAccent.current, 17.dp) }
                     Column { T(it.label, color = if (f) C.ink else C.linen, lines = 2); if (it.note.isNotEmpty()) T(it.note, size = 13, color = if (f) C.ink else C.dust, lines = 2) }
@@ -253,10 +276,10 @@ class Item(val label: String, val chosen: Boolean = false, val note: String = ""
     }
 }
 
-@Composable fun Confirm(title: String, text: String, yes: String, onClose: () -> Unit, no: String = "Cancel", act: () -> Unit) = Panel(onClose, name = "${tr(title)}. ${tr(text)}".raw) {
+@Composable fun Confirm(title: String, text: String, yes: String, onClose: () -> Unit, no: String = "Cancel", act: () -> Unit) { val cancel = leaving(onClose); Panel(onClose, name = "${tr(title)}. ${tr(text)}".raw) {
     T(title, size = 20, weight = FontWeight.SemiBold); T(text, Modifier.padding(top = 6.dp, bottom = 18.dp), color = C.dust)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(yes, { onClose(); act() }, main = true, first = true); Btn(no, onClose) }
-}
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(yes, { onClose(); act() }, main = true, first = true); Btn(no, cancel) }
+} }
 
 @Composable fun Field(value: String, onChange: (String) -> Unit, hint: String, onDone: () -> Unit, modifier: Modifier = Modifier, secret: Boolean = false, digits: Boolean = false, first: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
@@ -272,13 +295,13 @@ class Item(val label: String, val chosen: Boolean = false, val note: String = ""
 }
 
 @Composable fun Ask(title: String, hint: String, onClose: () -> Unit, start: String = "", help: String = "", save: String = "Save", secret: Boolean = false, digits: Boolean = false, act: (String) -> Unit) {
-    var v by remember { mutableStateOf(start) }
+    var v by remember { mutableStateOf(start) }; val cancel = leaving(onClose)
     Panel(onClose) {
         T(title, size = 20, weight = FontWeight.SemiBold); if (help.isNotEmpty()) T(help, Modifier.padding(top = 4.dp), 14, color = C.dust)
         Spacer(Modifier.height(14.dp))
         Field(v, { v = it }, hint, { onClose(); act(v) }, secret = secret, digits = digits, first = true)
         Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(save, { onClose(); act(v) }, main = true); Btn("Cancel", onClose) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(save, { onClose(); act(v) }, main = true); Btn("Cancel", cancel) }
     }
 }
 
@@ -339,8 +362,7 @@ private val lockKeys = mapOf(
     val done: (String) -> String? = { v -> when (once) { "" -> { once = v; "" }; v -> { onSet(v, kind == "keys"); null }; else -> { once = ""; "Those didn't match. Start again." } } }
     when (kind) {
         "" -> Pick("Lock this profile with", listOf(Item("PIN", note = "Four digits") { kind = "pin" }, Item("Remote buttons", note = "Four presses in an order you choose, such as up, up, left, OK") { kind = "keys" }), onClose, keep = true)
-        "keys" -> KeyPad(if (once.isEmpty()) "Choose four presses" else "Press them again", true, onClose, done)
-        else -> PinPad(if (once.isEmpty()) "New PIN" else "Enter it again", onClose, done)
+        else -> Step({ kind = ""; once = "" }) { if (kind == "keys") KeyPad(if (once.isEmpty()) "Choose four presses" else "Press them again", true, onClose, done) else PinPad(if (once.isEmpty()) "New PIN" else "Enter it again", onClose, done) }
     }
 }
 

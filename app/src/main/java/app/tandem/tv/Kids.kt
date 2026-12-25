@@ -133,7 +133,7 @@ fun Kid.let(t: Title, on: Boolean): Kid = if (t.live) copy(channels = channels.f
     val p = app.profiles.list.firstOrNull { it.id == id } ?: return; var one by remember { mutableStateOf<Title?>(null) }; val t = one
     fun put(k: Kid) = app.changed(p.copy(kid = k))
     fun close() { put(p.kid.copy(news = false)); onClose() }
-    if (t != null) Pick(t.name.raw, listOf(Item("Allow it") { put(p.kid.let(t, true)) }, Item("Not this one") { put(p.kid.copy(asks = p.kid.asks.filter { it.key != t.key })) }), { one = null }, app.ages.of(t.id)?.let { "Rated $it and over" } ?: "Has no age rating")
+    if (t != null) Step({ one = null }) { Pick(t.name.raw, listOf(Item("Allow it") { put(p.kid.let(t, true)) }, Item("Not this one") { put(p.kid.copy(asks = p.kid.asks.filter { it.key != t.key })) }), { one = null }, app.ages.of(t.id)?.let { "Rated $it and over" } ?: "Has no age rating") }
     else Pick("${p.name.opening} is asking for", p.kid.asks.map { x -> Item(x.name.raw, note = x.year.raw) { one = x } } + Item("Done") { close() }, ::close, if (p.kid.asks.isEmpty()) "Nothing right now." else "", keep = true)
 }
 
@@ -183,7 +183,7 @@ val faces = listOf("🦊", "🐼", "🦁", "🐸", "🐯", "🐰", "🐨", "🐵
         item { Line("ksea", "Search", "", onOff(k.search)) { put(k.copy(search = !k.search)) } }
         item { Line("kdis", "Discover", "", onOff(k.discover)) { put(k.copy(discover = !k.discover)) } }
         item { Line("kaut", "Start films right away", "Tandem picks the source, so there's no list to choose from.", onOff(k.auto)) { put(k.copy(auto = !k.auto)) } }
-        item { Line("ktra", "Trailers", "They open in YouTube, which has its own suggestions.", onOff(k.trailers)) { put(k.copy(trailers = !k.trailers)) } }
+        item { Line("ktra", "Trailers", "They come from YouTube. One that can't play in Tandem opens in YouTube, which has its own suggestions.", onOff(k.trailers)) { put(k.copy(trailers = !k.trailers)) } }
 
         item { Heading("How it looks and sounds", Modifier.padding(top = 18.dp, bottom = 6.dp)) }
         items(listOf(P.language, P.theme, P.accent, P.posterSize, P.titles, P.nextAuto, P.audioLang, P.subsOn, P.subLang), key = { "o${it.key}" }) { x -> PrefRow(app, x, own) }

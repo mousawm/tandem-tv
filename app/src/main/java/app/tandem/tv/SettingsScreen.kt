@@ -29,7 +29,7 @@ import kotlinx.coroutines.*
         CompositionLocalProvider(LocalTop provides top) { Box(Modifier.weight(1f).fillMaxHeight().onFocusChanged { inside = it.hasFocus }.focusRequester(page).focusGroup()) { key(group) { when (group) {
             "Add-ons" -> AddonsPage(app); "Live TV" -> ChannelsPage(app); "Accounts" -> AccountsPage(app); "Home rows" -> RowsPage(app); "Devices" -> DevicesPage(app); "Profiles" -> ProfilesPage(app); "Phone and backup" -> PhonePage(app); "Network and system" -> SystemPage(app)
             // Looked up here, not inside the list: a list may refresh once more after `group` has moved on to a page that isn't in P.groups.
-            else -> { val prefs = P.groups.firstOrNull { it.title == group }?.prefs.orEmpty(); PageList { items(prefs, key = { it.key }) { p -> PrefRow(app, p); when (p) { P.player -> if (app.settings[P.player] == "out") OtherApp(app); P.kodiBack -> KodiExtras(app); else -> {} } } } }
+            else -> { val prefs = P.groups.firstOrNull { it.title == group }?.prefs.orEmpty(); PageList { items(prefs, key = { it.key }) { p -> PrefRow(app, p); when (p) { P.player -> if (app.settings[P.player] == "out") OtherApp(app, "out.app", "Other player", "The app films open in."); P.livePlayer -> if (app.settings[P.livePlayer] == "out") OtherApp(app, "out.live", "Other player for live TV", "The app channels open in."); P.kodiBack -> KodiExtras(app); else -> {} } } } }
         } } } }
     }
 }
@@ -60,11 +60,11 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
 }
 
 /** Which of the other players films open in. */
-@Composable private fun OtherApp(app: App) {
-    var open by remember { mutableStateOf(false) }; var now by remember { mutableStateOf(app.settings.raw("out.app").orEmpty()) }; val apps = remember { OtherApps.list(app) }
+@Composable private fun OtherApp(app: App, key: String, title: String, help: String) {
+    var open by remember { mutableStateOf(false) }; var now by remember { mutableStateOf(app.settings.raw(key).orEmpty()) }; val apps = remember { OtherApps.list(app) }
     Spacer(Modifier.height(4.dp))
-    Line("outapp", "Other player", if (apps.isEmpty()) "No other video player is installed." else "The app films open in.", apps.firstOrNull { it.pkg == now }?.name?.raw ?: if (apps.isEmpty()) "" else "Ask") { open = apps.isNotEmpty() }
-    if (open) Pick("Other player", apps.map { a -> Item(a.name.raw, a.pkg == now) { app.settings.put("out.app", a.pkg); now = a.pkg } }, { open = false })
+    Line(key, title, if (apps.isEmpty()) "No other video player is installed." else help, apps.firstOrNull { it.pkg == now }?.name?.raw ?: if (apps.isEmpty()) "" else "Ask") { open = apps.isNotEmpty() }
+    if (open) Pick(title, apps.map { a -> Item(a.name.raw, a.pkg == now) { app.settings.put(key, a.pkg); now = a.pkg } }, { open = false })
 }
 
 /** Which Kodi to use where there are several, and whether Tandem may show over it. */
@@ -96,7 +96,7 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
             add(Item(if (a.on) "Turn off" else "Turn on") { app.addons.toggle(a) }); if (i > 0) add(Item("Move up", note = "Asked and listed earlier") { app.addons.move(a, -1) }); if (i < app.addons.list.lastIndex) add(Item("Move down") { app.addons.move(a, 1) })
             add(Item("Remove") { remove = a })
         }, { sel = null }, "Version ${a.version}   ${runCatching { java.net.URI(a.url).host }.getOrDefault("")}") }
-    remove?.let { a -> Confirm("Remove ${a.name}?", "You can install it again with its address.", "Remove add-on", { remove = null }) { app.addons.remove(a) } }
+    remove?.let { a -> Step({ remove = null; sel = a }) { Confirm("Remove ${a.name}?", "You can install it again with its address.", "Remove add-on", { remove = null }) { app.addons.remove(a) } } }
     if (add) Ask("Add-on address", "https://…/manifest.json", { add = false }, save = "Install add-on") { u -> if (u.isNotBlank()) scope.launch { note = "Installing"; note = try { "Installed ${app.addons.install(u).name}" } catch (e: CancellationException) { throw e } catch (e: Exception) { "Couldn't install it. ${e.message}" } } }
 }
 
@@ -111,7 +111,7 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
         is ChannelList -> Pick(x.name.raw, listOfNotNull(if (x.url.isEmpty()) null else Item("Update now") { run("Reading the list") { val l = live.add(x.name, x.url); "Found ${l.count} channels" } }, Item("Rename") { name = x }, Item("Remove") { live.remove(x) }), { sel = null })
         is String -> Pick("Programme guide", listOf(Item("Update now") { run("Reading the guide") { live.refreshGuide(); live.status.ifEmpty { "The guide is up to date" } } }, Item("Remove") { live.removeGuide(x) }), { sel = null }, hostOf(x).raw)
     }
-    name?.let { l -> Ask("Rename the list", "Name", { name = null }, l.name) { live.rename(l, it) } }
+    name?.let { l -> Step({ name = null; sel = l }) { Ask("Rename the list", "Name", { name = null }, l.name) { live.rename(l, it) } } }
     if (add) AddChannels(app, { add = false }) { l -> add = false; note = "Found ${l.count} channels" }
     if (guide) Ask("Guide address", "https://…/guide.xml.gz", { guide = false }, save = "Add guide") { u -> if (u.isNotBlank()) run("Reading the guide") { live.addGuide(u); live.status.ifEmpty { "The guide is ready" } } }
 }
@@ -185,16 +185,18 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
 }
 
 @Composable private fun ProfilesPage(app: App) {
-    var child by rememberSaveable { mutableStateOf("") }; if (child.isNotEmpty()) { FocusScope { KidPage(app, child) { child = "" } }; return }
-    var sel by remember { mutableStateOf<Profile?>(null) }; var act by remember { mutableStateOf("") }; val list = app.profiles.list
+    var child by rememberSaveable { mutableStateOf("") }; var sel by remember { mutableStateOf<Profile?>(null) }; var act by remember { mutableStateOf("") }; val list = app.profiles.list
+    // Coming back from a child's page lands on that child again.
+    val spot = remember { FocusMemory() }
+    if (child.isNotEmpty()) { FocusScope { KidPage(app, child) { spot.last = "u$child"; sel = list.firstOrNull { it.id == child }; act = if (sel == null) "" else "menu"; child = "" } }; return }
     val owner = app.profile?.id == list.first().id // the first profile looks after the others, so a forgotten lock can be undone
-    PageList {
+    FocusScope(spot) { PageList {
         item { T("Each profile has its own library, settings and accounts. Add-ons are shared.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
         items(list, key = { it.id }) { p -> Press("u${p.id}", { sel = p; act = if (p.locked && p.id != app.profile?.id && !owner) "ask menu" else "menu" }, Modifier.fillMaxWidth(), back = C.fold) { f -> Row(Modifier.padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) { Avatar(p, 34.dp); Column { T(p.name, color = if (f) C.ink else C.linen); T(listOfNotNull(if (p.id == app.profile?.id) "Watching now" else null, if (p.locked) "Locked" else null, if (p.age > 0) "Child, ${ageName(p).lowercase()}" else if (p.limited) "Limited" else null, if (p.kid.asks.isNotEmpty()) "Has a wish" else null).joinToString(", "), size = 13, color = if (f) C.ink else C.dust) } } } }
         if (list.size < 8) item { Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Add profile", { act = "add" }, icon = "plus"); Btn("Add a child", { act = "kid" }, icon = "plus") } }
-    }
+    } }
     val p = sel; fun put(x: Profile) { app.changed(x) }
-    when {
+    Step(if (act in setOf("limits", "face", "name", "lock", "delete", "ask lock", "ask open")) ({ act = "menu" }) else null) { when {
         act == "add" -> Ask("New profile", "Name", { act = "" }, save = "Add profile") { n -> if (n.isNotBlank()) put(Profile("p" + System.currentTimeMillis().toString(36), n.trim().take(20), list.size % C.avatars.size)) }
         act == "kid" -> Ask("New child's profile", "Name", { if (act == "kid") act = "" }, save = "Next") { n -> if (n.isNotBlank()) { val x = Profile("p" + System.currentTimeMillis().toString(36), n.trim().take(20), list.size % C.avatars.size, limited = true, age = 7, face = faces[list.size % faces.size]); put(x); sel = x; act = "newage" } }
         act == "newage" && p != null -> AgePick(p, { act = ""; child = p.id }) { put(p.copy(age = it)); act = ""; child = p.id }
@@ -215,7 +217,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
         act.startsWith("ask ") -> { val then = act.removePrefix("ask "); Unlock(p, { if (act.startsWith("ask ")) act = "" }) { if (then == "open") { put(p.copy(pin = "", keys = false)); act = "" } else act = then } }
         act == "lock" -> NewLock(p, { act = "" }) { v, keys -> put(p.copy(pin = Profiles.hash(p.id, v), keys = keys)) }
         act == "delete" -> Confirm("Delete ${p.name}?", "Its library and settings are erased from this TV. This can't be undone.", "Delete profile", { act = "" }) { app.delete(p); sel = null }
-    }
+    } }
 }
 
 @Composable private fun PhonePage(app: App) {
@@ -252,7 +254,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     }
     when (show) {
         "log" -> Panel({ show = "" }, 760.dp) { T("Activity log", size = 20, weight = FontWeight.SemiBold); Spacer(Modifier.height(10.dp)); val st = rememberLazyListState((Log.lines.size - 1).coerceAtLeast(0)); LazyColumn(Modifier.weight(1f, false), st) { itemsIndexed(Log.lines) { i, l -> Press("l$i", {}, Modifier.fillMaxWidth(), first = i == Log.lines.lastIndex) { f -> T(l, Modifier.padding(6.dp, 3.dp), 13, color = if (f) C.ink else C.linen) } } }; Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Open on your phone", { show = "logphone" }, first = Log.lines.isEmpty()); Btn("Close", { show = "" }) } }
-        "logphone" -> Panel({ show = "" }, 560.dp, "Activity log") { T("Activity log", size = 20, weight = FontWeight.SemiBold); T("Your phone shows the log, so you can read it or send it on. Web addresses in it are shortened.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); PhoneCode(app, page = "log.txt") {}; Spacer(Modifier.height(14.dp)); Btn("Close", { show = "" }, first = true) }
+        "logphone" -> Step({ show = "log" }) { Panel({ show = "" }, 560.dp, "Activity log") { T("Activity log", size = 20, weight = FontWeight.SemiBold); T("Your phone shows the log, so you can read it or send it on. Web addresses in it are shortened.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); PhoneCode(app, page = "log.txt") {}; Spacer(Modifier.height(14.dp)); Btn("Close", { show = "" }, first = true) } }
         "updphone" -> Panel({ show = "" }, 560.dp, "Update from your phone") { T("Update from your phone", size = 20, weight = FontWeight.SemiBold); T("Choose the file on the page that opens. Your films, settings and sign-ins stay.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); PhoneCode(app, page = "app") {}; Spacer(Modifier.height(14.dp)); Btn("Close", { show = "" }, first = true) }
         "dev" -> Panel({ show = "" }, 600.dp) { T("About this TV", size = 20, weight = FontWeight.SemiBold); Spacer(Modifier.height(10.dp)); for ((k, v) in remember { device(app) }) Row(Modifier.padding(vertical = 3.dp)) { T(k, Modifier.width(150.dp), 15, color = C.dust); T(v, size = 15) }; Spacer(Modifier.height(12.dp)); Btn("Close", { show = "" }, first = true) }
         "clear" -> Confirm("Clear this library?", "Watchlist, history, collections and progress are erased from this TV. This can't be undone. Trakt, Simkl and MyAnimeList aren't changed.", "Clear library", { show = "" }) { app.library.clear(); listOf("trakt.watchlist", "trakt.seen", "trakt.rated", "trakt.activity", "simkl.watchlist", "simkl.seen", "simkl.rated", "simkl.all").forEach { app.settings.put(it, null) }; app.publishWatchNext() }

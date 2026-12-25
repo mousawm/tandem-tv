@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.input.key.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -59,9 +60,17 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
     val profile = app.profile!!
     val shown = tabs.filter { (k, _) -> val kid = profile.kid; when (k) { "settings", "open" -> !profile.limited; "live" -> profile.age == 0 || kid.live != "off"; "search" -> profile.age == 0 || kid.search; "discover" -> profile.age == 0 || kid.discover; else -> true } }
     if (shown.none { it.first == nav.tab }) nav.tab = "home"
-    BackHandler(nav.stack.size == 1) { if (nav.tab != "home") nav.tab = "home" else leaving = true }
     // Coming back to the menu lands on the page that's open.
     val open = remember { androidx.compose.ui.focus.FocusRequester() }
+    // Back goes to the menu first. From there, or where the menu can't be selected (a touch screen), it asks about leaving.
+    BackHandler(nav.stack.size == 1) { if (railOpen || !runCatching { open.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }.getOrDefault(false)) leaving = true }
+    // Leaving the menu goes back to where the highlight was, not to whatever happens to be nearest.
+    val spot = nav.spot(nav.tab); val scope = rememberCoroutineScope(); val mover = androidx.compose.ui.platform.LocalFocusManager.current
+    val toward = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) Key.DirectionLeft else Key.DirectionRight
+    fun goBack() { scope.launch {
+        spot.claimed = false; spot.tick++; repeat(3) { withFrameNanos { } }
+        if (!spot.claimed) { spot.claimed = true; mover.moveFocus(if (toward == Key.DirectionLeft) androidx.compose.ui.focus.FocusDirection.Left else androidx.compose.ui.focus.FocusDirection.Right) }
+    } }
     // The menu lies over the page, so opening it doesn't push everything aside.
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(start = 68.dp).focusGroup()) { holder.SaveableStateProvider(nav.tab) { FocusScope(nav.spot(nav.tab)) {
@@ -71,7 +80,7 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
             }
         } } }
         if (railOpen) Box(Modifier.fillMaxHeight().width(330.dp).background(fade(0f to C.curtain, .66f to C.curtain, 1f to C.curtain.copy(alpha = 0f))))
-        Column(Modifier.fillMaxHeight().width(if (railOpen) 200.dp else 68.dp).padding(horizontal = 10.dp, vertical = 24.dp).focusProperties { onEnter = { runCatching { open.requestFocus() } } }.focusGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxHeight().width(if (railOpen) 200.dp else 68.dp).padding(horizontal = 10.dp, vertical = 24.dp).focusProperties { onEnter = { runCatching { open.requestFocus() } } }.focusGroup().onPreviewKeyEvent { e -> (e.key == toward).also { if (it && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) goBack() } }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             CompositionLocalProvider(LocalFocus provides remember { FocusMemory().apply { claimed = true } }) {
                 @Composable fun entry(key: String, label: String, on: Boolean, act: () -> Unit, icon: @Composable (androidx.compose.ui.graphics.Color) -> Unit) =
                     Press(key, act, Modifier.fillMaxWidth().height(if (nav.corner == null) 44.dp else 38.dp).then(if (on) Modifier.focusRequester(open) else Modifier).onFocused { focus[key] = it }, label = label, on = on) { f ->
@@ -104,7 +113,7 @@ fun saveRows(app: App, rows: List<Pair<HomeRow, Boolean>>) = app.settings.put("h
 @Composable fun HomeTab(app: App, nav: Nav) {
     val s = app.settings
     var hero by remember { mutableStateOf<Title?>(null) }; var sub by remember { mutableStateOf("") }
-    var menu by remember { mutableStateOf<Title?>(null) }
+    var menu by remember { mutableStateOf<Pair<Title, HomeRow>?>(null) }
     val going = app.library.continueWatching(s[P.hideCaughtUp], s.int(P.episodeDelay)).filter { app.mayShow(it.title) }; val wish = app.library.watchlist().filter { app.mayShow(it.title) }; val chans = Live.favourites(s).filter(app::mayShow); val news = app.newEpisodes.filter { app.mayShow(it.first) }
     val rows = homeRows(app).map { it.first }.filter { when (it.key) { "continue" -> going.isNotEmpty(); "watchlist" -> wish.isNotEmpty(); "new" -> news.isNotEmpty(); "channels" -> chans.isNotEmpty(); else -> true } }
     if (app.addons.list.isEmpty()) {
@@ -114,8 +123,13 @@ fun saveRows(app: App, rows: List<Pair<HomeRow, Boolean>>) = app.settings.put("h
     }
     Box(Modifier.fillMaxSize()) {
         // The picture follows a moment after the highlight, so hurrying along a row doesn't load one for every poster passed.
-        var behind by remember { mutableStateOf<Title?>(null) }; LaunchedEffect(hero?.key) { if (behind != null) delay(220); behind = hero }
-        androidx.compose.animation.Crossfade(behind?.takeIf { !it.live }?.let { it.background.ifEmpty { it.poster } }.orEmpty(), Modifier.align(Alignment.TopEnd).fillMaxWidth(.8f).height(400.dp), androidx.compose.animation.core.tween(380), "picture") { url ->
+        var behind by remember { mutableStateOf<Title?>(null) }; val more = remember { mutableStateMapOf<String, Title>() }
+        LaunchedEffect(hero?.key) {
+            if (behind != null) delay(220); behind = hero
+            // Titles from Trakt, Simkl and MyAnimeList come without a description.
+            hero?.takeIf { it.about.isEmpty() && !it.live && it.type != "torrent" && it.key !in more }?.let { h -> app.addons.meta(h.type, h.id)?.let { m -> val t = h.with(m.title); more[h.key] = t; app.library.fill(t) } }
+        }
+        androidx.compose.animation.Crossfade(behind?.takeIf { !it.live }?.let { more[it.key] ?: it }?.let { it.background.ifEmpty { it.poster } }.orEmpty(), Modifier.align(Alignment.TopEnd).fillMaxWidth(.8f).height(400.dp), androidx.compose.animation.core.tween(380), "picture") { url ->
             if (url.isNotEmpty()) Box(Modifier.fillMaxSize()) {
                 AsyncImage(url, null, Modifier.fillMaxSize().padding(start = 2.dp), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
                 Box(Modifier.fillMaxSize().background(fade(.01f to C.curtain, .28f to C.curtain.copy(alpha = .78f), .75f to C.curtain.copy(alpha = 0f))).background(Brush.verticalGradient(.2f to C.curtain.copy(alpha = 0f), .56f to C.curtain.copy(alpha = .72f), .98f to C.curtain)))
@@ -123,7 +137,7 @@ fun saveRows(app: App, rows: List<Pair<HomeRow, Boolean>>) = app.settings.put("h
         }
         Column {
             Column(Modifier.height(208.dp).padding(start = 32.dp, top = 26.dp, end = 330.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                hero?.let { h -> NameArt(h, 78.dp, 30, Modifier.padding(bottom = 2.dp)); T(sub.ifEmpty { facts(h) }, size = 15, color = C.dust, lines = 1); T(h.about.raw, size = 14, color = C.linen.copy(alpha = .86f), lines = 3) }
+                hero?.let { more[it.key] ?: it }?.let { h -> NameArt(h, 78.dp, 30, Modifier.padding(bottom = 2.dp)); T(sub.ifEmpty { facts(h) }, size = 15, color = C.dust, lines = 1); T(h.about.raw, size = 14, color = C.linen.copy(alpha = .86f), lines = 3) }
             }
             // Rows come to rest with their name at the top, so the one above is never left half visible.
             val rest = with(androidx.compose.ui.platform.LocalDensity.current) { (18 * 1.35f).sp.toPx() + 14.dp.toPx() }
@@ -133,20 +147,20 @@ fun saveRows(app: App, rows: List<Pair<HomeRow, Boolean>>) = app.settings.put("h
                     val focus: (Title, String) -> Unit = { t, x -> hero = t; sub = x }
                     when (r.key) {
                         "continue" -> Shelf(r.name) { itemsIndexed(going, key = { _, e -> e.title.key }) { i, e ->
-                            val label = if (e.resuming) e.lastLabel.ifEmpty { e.videos[e.lastVideo]?.let { if (it.dur > 100_000) "${clock(it.dur - it.pos)} left" else "Started" }.orEmpty() } else e.next?.let { if (it.out()) "${it.code}  ${it.name.raw}" else "${it.code} airs ${day(it.aired)}" }.orEmpty()
-                            Poster(e.title, "continue/${e.title.key}", s, { if (s[P.continueOpens] == "sources" && e.title.type != "torrent") nav.go(resumeRoute(app, e)) else nav.open(e.title) }, onLong = { menu = e.title }, onFocus = { focus(e.title, label) }, first = ri == 0 && i == 0, wide = true, entry = e, caption = label)
+                            val label = goingLabel(e)
+                            Poster(e.title, "continue/${e.title.key}", s, { if (s[P.continueOpens] == "sources" && e.title.type != "torrent") nav.go(resumeRoute(app, e)) else nav.open(e.title) }, onLong = { menu = e.title to r }, onFocus = { focus(e.title, label) }, first = ri == 0 && i == 0, wide = true, entry = e, caption = label)
                         } }
-                        "watchlist" -> Shelf(r.name) { itemsIndexed(wish, key = { _, e -> e.title.key }) { i, e -> Poster(e.title, "wish/${e.title.key}", s, { nav.open(e.title) }, onLong = { menu = e.title }, onFocus = { focus(e.title, "") }, first = ri == 0 && i == 0, entry = e) } }
+                        "watchlist" -> Shelf(r.name) { itemsIndexed(wish, key = { _, e -> e.title.key }) { i, e -> Poster(e.title, "wish/${e.title.key}", s, { nav.open(e.title) }, onLong = { menu = e.title to r }, onFocus = { focus(e.title, "") }, first = ri == 0 && i == 0, entry = e) } }
                         "new" -> Shelf(r.name) { itemsIndexed(news, key = { _, x -> x.first.key }) { i, (t, e) -> val label = "${e.code}  ${e.name.raw}"
-                            Poster(t, "new/${t.key}", s, { nav.go(Route.Sources(t, e, e.id)) }, onLong = { menu = t }, onFocus = { focus(t, label) }, first = ri == 0 && i == 0, wide = true, entry = null, caption = label) } }
-                        "channels" -> Shelf(r.name) { itemsIndexed(chans, key = { _, t -> t.key }) { i, t -> Poster(t, "chan/${t.key}", s, { app.live.line = chans; nav.open(t) }, onLong = { menu = t }, onFocus = { focus(t, "") }, first = ri == 0 && i == 0) } }
-                        else -> CatalogShelf(app, nav, r, ri == 0, { nav.open(it) }, { menu = it }) { focus(it, "") }
+                            Poster(t, "new/${t.key}", s, { nav.go(Route.Sources(t, e, e.id)) }, onLong = { menu = t to r }, onFocus = { focus(t, label) }, first = ri == 0 && i == 0, wide = true, entry = null, caption = label) } }
+                        "channels" -> Shelf(r.name) { itemsIndexed(chans, key = { _, t -> t.key }) { i, t -> Poster(t, "chan/${t.key}", s, { app.live.line = chans; nav.open(t) }, onLong = { menu = t to r }, onFocus = { focus(t, "") }, first = ri == 0 && i == 0) } }
+                        else -> CatalogShelf(app, nav, r, ri == 0, { nav.open(it) }, { menu = it to r }) { focus(it, "") }
                     }
                 } }
             } }
         }
     }
-    menu?.let { TitleMenu(app, nav, it) { menu = null } }
+    menu?.let { (t, r) -> TitleMenu(app, nav, t, row = r) { menu = null } }
 }
 /** "History" is also the list of what you watched, which other languages call something else. */
 fun genreName(g: String) = if (g == "History" && Lang.code != "en") "Historical" else g
@@ -181,14 +195,46 @@ fun resumeRoute(app: App, e: Entry): Route {
     }
 }
 
+/** What Continue watching says under a title: where you are, or what comes next. */
+private fun goingLabel(e: Entry): String = if (e.resuming) e.lastLabel.ifEmpty { e.videos[e.lastVideo]?.let { if (it.dur > 100_000) "${clock(it.dur - it.pos)} left" else "Started" }.orEmpty() } else e.next?.let { if (it.out()) "${it.code}  ${it.name.raw}" else "${it.code} airs ${day(it.aired)}" }.orEmpty()
+
+/** All of one Home row, opened from the menu on a long press. */
+@Composable fun WholeScreen(app: App, nav: Nav, r: Route.Whole) {
+    val s = app.settings; val row = homeRows(app, true).firstOrNull { it.first.key == r.key }?.first; val cat = row?.catalog
+    var failed by remember { mutableStateOf(false) }; var again by remember { mutableIntStateOf(0) }
+    if (cat != null) LaunchedEffect(r.page, again) {
+        if (r.read == r.page) return@LaunchedEffect
+        failed = false
+        try { val more = app.addons.page(cat, skip = r.list.size); val new = more.filter { t -> r.list.none { it.key == t.key } }.distinctBy { it.key }; r.list += new; r.done = !cat.skip || new.isEmpty(); r.read = r.page }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true }
+    }
+    val news = app.newEpisodes.filter { app.mayShow(it.first) }.associateBy { it.first.key }
+    val list = when (r.key) {
+        "continue" -> app.library.continueWatching(s[P.hideCaughtUp], s.int(P.episodeDelay)).filter { app.mayShow(it.title) }; "watchlist" -> app.library.watchlist().filter { app.mayShow(it.title) }
+        "new" -> news.values.map { app.library.entries[it.first.key] ?: Entry(it.first) }; "channels" -> Live.favourites(s).filter(app::mayShow).map { Entry(it) }; else -> r.list.map { app.library.entries[it.key] ?: Entry(it) }
+    }
+    Column(Modifier.fillMaxSize().padding(start = 16.dp)) {
+        T(row?.name.orEmpty(), Modifier.padding(32.dp, 36.dp, 32.dp, 10.dp), 26, FontWeight.Bold, lines = 1)
+        TitleGrid(app, nav, list, "whole", true, P.posterSize, {
+            if (cat == null) Notice("Nothing here now", "") else if (failed) Notice("That catalogue didn't load", "The add-on didn't answer. Try again in a moment.") { Btn("Try again", { again++ }, main = true, first = true) } else if (r.done) Notice("Nothing here now", "") else Loading()
+        }, wide = r.key == "continue" || r.key == "new" || s[P.backdrops], caption = { e -> when (r.key) { "continue" -> goingLabel(e); "new" -> news[e.title.key]?.second?.let { "${it.code}  ${it.name.raw}" }.orEmpty(); else -> "" } }, open = { e ->
+            val t = e.title; val ep = news[t.key]?.second
+            when { r.key == "continue" && s[P.continueOpens] == "sources" && t.type != "torrent" -> nav.go(resumeRoute(app, e)); r.key == "new" && ep != null -> nav.go(Route.Sources(t, ep, ep.id)); else -> { if (t.live) app.live.line = list.map { it.title }; nav.open(t) } }
+        }) { if (cat != null && !r.done && !failed && r.read == r.page) r.page++ }
+    }
+}
+
 /** The menu on a long press, the same everywhere a title appears. */
 /** `here` is for the menu on the title's own page, which needs no way to get there. */
-@Composable fun TitleMenu(app: App, nav: Nav, t: Title, here: Boolean = false, onClose: () -> Unit) {
-    if (t.live) { ChannelMenu(app, nav, t, app.live.line, onClose); return }
+@Composable fun TitleMenu(app: App, nav: Nav, t: Title, here: Boolean = false, row: HomeRow? = null, onClose: () -> Unit) {
+    // From one of Home's rows, the menu can also open that row over the whole screen.
+    val whole = row?.let { r -> Item("Show the whole list", note = r.name) { onClose(); nav.go(Route.Whole(r.key)) } }
+    if (t.live) { ChannelMenu(app, nav, t, app.live.line, whole, onClose); return }
     val e = app.library[t]; var sub by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
     fun mark(on: Boolean) { app.scope.launch { if (t.type != "series") app.library.mark(t, listOf(null), on, null) else { val m = app.addons.meta(t.type, t.id) ?: return@launch; app.library.mark(t, m.episodes.filter { it.season > 0 && it.out() }, on, m) } } }
-    when (sub) {
+    Step(when (sub) { "" -> null; "new" -> ({ sub = "collections" }); else -> ({ sub = "" }) }) { when (sub) {
         "" -> Pick(t.name.raw, buildList {
+            whole?.let { add(it) }
             if (!here) add(Item("Open details") { onClose(); nav.open(t) })
             if (t.type != "torrent") add(Item(if (e.watchlist) "Remove from watchlist" else "Add to watchlist") { app.library.setWatchlist(t, !e.watchlist); onClose() })
             add(Item("Collections", note = e.collections.joinToString()) { sub = "collections" })
@@ -203,16 +249,17 @@ fun resumeRoute(app: App, e: Entry): Route {
         "kids" -> KidsPick(app, t, onClose)
         "collections" -> Pick("Collections", app.library.collections().map { c -> Item(c.raw, c in e.collections) { app.library.change(t) { x -> x.copy(collections = if (c in x.collections) x.collections - c else x.collections + c) } } } + Item("New collection") { sub = "new" }, onClose, keep = true)
         "new" -> Ask("New collection", "Name", onClose, save = "Create") { v -> if (v.isNotBlank()) app.library.change(t) { it.copy(collections = it.collections + v.trim()) } }
-    }
+    } }
 }
 
-@Composable private fun TitleGrid(app: App, nav: Nav, list: List<Entry>, prefix: String, first: Boolean, page: Choice, empty: @Composable () -> Unit, modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(), onEnd: () -> Unit = {}) {
+@Composable private fun TitleGrid(app: App, nav: Nav, list: List<Entry>, prefix: String, first: Boolean, page: Choice, empty: @Composable () -> Unit, modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(),
+    wide: Boolean = app.settings[P.backdrops], caption: (Entry) -> String = { "" }, open: (Entry) -> Unit = { nav.open(it.title) }, onEnd: () -> Unit = {}) {
     var menu by remember { mutableStateOf<Title?>(null) }
     if (list.isEmpty()) { Box(modifier.padding(32.dp, 40.dp)) { empty() }; return }
     LaunchedEffect(state, list.size) { snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it >= list.size - 12) onEnd() } }
-    val s = app.settings; val size = s.poster(page); val min = if (list.first().title.live) 158f else posterDp.getValue(size) * if (s[P.backdrops]) 2.1f else 1f
+    val s = app.settings; val size = s.poster(page); val min = if (list.first().title.live) 158f else posterDp.getValue(size) * if (wide) 2.1f else 1f
     LazyVerticalGrid(GridCells.Adaptive(min.dp), modifier, state, PaddingValues(32.dp, 10.dp, 48.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        itemsIndexed(list, key = { _, e -> e.title.key }) { i, e -> Poster(e.title, "$prefix/${e.title.key}", s, { nav.open(e.title) }, onLong = { menu = e.title }, first = first && i == 0, entry = app.library.entries[e.title.key] ?: e, size = size) }
+        itemsIndexed(list, key = { _, e -> e.title.key }) { i, e -> Poster(e.title, "$prefix/${e.title.key}", s, { open(e) }, onLong = { menu = e.title }, first = first && i == 0, wide = wide, entry = app.library.entries[e.title.key] ?: e, caption = caption(e), size = size) }
     }
     menu?.let { TitleMenu(app, nav, it) { menu = null } }
 }

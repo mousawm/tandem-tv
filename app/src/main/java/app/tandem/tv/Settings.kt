@@ -87,6 +87,8 @@ object P {
 
     // Playback
     val player = Choice("player", "Player", "ExoPlayer is best for 4K and HDR. VLC plays more kinds of files. Kodi and other apps must be installed.", "in", listOf("in" to "ExoPlayer", "vlc" to "VLC", "kodi" to "Open in Kodi", "out" to "Open in another app"))
+    val trailers = Choice("trailers", "Trailers", "One that can't play in Tandem opens in YouTube.", "in", listOf("in" to "Play in Tandem, then go back", "out" to "Open in YouTube"))
+    val livePlayer = Choice("livePlayer", "Player for live TV", "Channels can open in another player than films.", "", listOf("" to "Same as films", "in" to "ExoPlayer", "vlc" to "VLC", "kodi" to "Open in Kodi", "out" to "Open in another app"))
     val vlcBackup = Toggle("vlcBackup", "Let VLC take over", "When ExoPlayer can't play a file, VLC tries the same one before the next source.", true)
 
     // VLC
@@ -167,7 +169,7 @@ object P {
         PrefGroup("Sources", listOf(playedFirst, sort1, sortDir1, sort2, sortDir2, sort3, sortDir3, sort4, sortDir4, allowed, hideTags, minSize, maxSize, minBitrate, maxBitrate, minSeeders, hideUnknown, exclude, showFiltered, badges, addonTimeout)),
         PrefGroup("Autoplay", listOf(autoPlay, autoMin, autoWait, autoRetry, slow, nextAuto, nextRandom, nextCard, prefetchNext)),
         PrefGroup("Torrents and buffer", listOf(buffer, bufferIn, conns, share, upLimit, downLimit, vpnOnly, encrypt, p2pAsk)),
-        PrefGroup("Playback", listOf(player, kodiBack, vlcBackup, resume, startBuffer, seekStep, seekBack, cornerBack, pip, previews, skipIntro, watchedAt, fit, audioLang, softAudio, frameRate, tunnel, dvFallback)),
+        PrefGroup("Playback", listOf(player, livePlayer, trailers, kodiBack, vlcBackup, resume, startBuffer, seekStep, seekBack, cornerBack, pip, previews, skipIntro, watchedAt, fit, audioLang, softAudio, frameRate, tunnel, dvFallback)),
         PrefGroup("VLC player", listOf(vlcEq, vlcBoost, vlcDeint, vlcDecode, vlcPass)),
         PrefGroup("Subtitles", listOf(subsOn, subLang, subLang2, subTwo, keepPicks, subFix, subSize, subColor, subBack, subRaise)),
     )
@@ -202,6 +204,11 @@ class Settings(private val prefs: SharedPreferences) {
     operator fun get(p: Choice): String = live[p.key]?.takeIf { v -> p.options.any { it.first == v } } ?: p.default
     operator fun get(p: Multi): Set<String> = live[p.key]?.split('|')?.filter { it.isNotEmpty() }?.toSet() ?: p.default
     operator fun get(p: Words): String = live[p.key].orEmpty()
+    private fun tv(t: Title) = t.live || t.type == "past"
+    /** The player this opens in: channels and recordings can have their own. */
+    fun player(t: Title): String = (if (tv(t)) this[P.livePlayer] else "").ifEmpty { this[P.player] }
+    /** Where the other app it opens in is kept. */
+    fun otherApp(t: Title) = if (tv(t) && this[P.livePlayer] == "out") "out.live" else "out.app"
     fun int(p: Choice): Int = get(p).toInt()
 
     fun raw(key: String): String? = live[key]

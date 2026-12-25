@@ -36,6 +36,9 @@ sealed interface Route {
     class Play(val request: PlayRequest) : Route
     class Remote(val request: PlayRequest) : Route
     data class Clips(val title: Title, val clips: List<Clip>) : Route
+    data class Trailer(val clip: Clip) : Route
+    /** One of Home's rows over the whole screen. What has been read so far stays here while a title from it is open. */
+    class Whole(val key: String) : Route { val list = mutableStateListOf<Title>(); var page by mutableIntStateOf(0); var read = -1; var done by mutableStateOf(false) }
 }
 class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); companion object { private var count = 0 } }
 
@@ -57,7 +60,7 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     fun shrink() { val s = top; if (s.route is Route.Play && back()) corner = s }
     fun grow() { corner?.let { corner = null; stack += it } }
     /** Something else that plays takes the corner's place. */
-    private fun clear(r: Route) { if (r is Route.Play || r is Route.Remote) corner = null }
+    private fun clear(r: Route) { if (r is Route.Play || r is Route.Remote || r is Route.Trailer) corner = null }
     fun go(r: Route) { clear(r); stack += Screen(r) }
     fun swap(r: Route) { clear(r); stack[stack.lastIndex] = Screen(r) }
     fun back(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
@@ -142,7 +145,7 @@ object Pip {
             }
             // A child whose time is up sees that instead of the page. The player saves the place as it closes.
             val left = app.left
-            if (left != null && left.seconds <= 0) { LaunchedEffect(Unit) { nav.corner = null; while (nav.top.route is Route.Play || nav.top.route is Route.Remote) nav.back() }; FocusScope { KidsDone(app, profile, left) }; return@Box }
+            if (left != null && left.seconds <= 0) { LaunchedEffect(Unit) { nav.corner = null; while (nav.top.route is Route.Play || nav.top.route is Route.Remote || nav.top.route is Route.Trailer) nav.back() }; FocusScope { KidsDone(app, profile, left) }; return@Box }
             val screen = nav.top
             BackHandler(nav.stack.size > 1 && screen.route !is Route.Play && screen.route !is Route.Remote) { nav.back() }
             // Android's own small window shows nothing but the picture.
@@ -155,7 +158,9 @@ object Pip {
                         is Route.Sources -> SourcesScreen(app, nav, r)
                         is Route.Files -> FilesScreen(app, nav, r)
                         is Route.Remote -> RemoteScreen(app, r.request) { nav.back() }
-                        is Route.Clips -> ClipsScreen(r.title, r.clips)
+                        is Route.Clips -> ClipsScreen(nav, r.title, r.clips)
+                        is Route.Whole -> WholeScreen(app, nav, r)
+                        is Route.Trailer -> TrailerScreen(r.clip) { if (nav.top === screen) nav.back() }
                         is Route.Play -> {}
                     }
                 }

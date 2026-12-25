@@ -85,7 +85,11 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     fun reset() { got = null; again++; page = 0; done = true; group = ""; find = "" }
     val shown = when (key) { "mine" -> mine.orEmpty(); "fav" -> fav; "recent" -> recent; else -> got?.list.orEmpty() }.let { l -> if (key == "fav" || key == "recent" || key == "mine") l.filter { find.isEmpty() || it.name.contains(find, true) } else l }
     val groups = if (key == "fav" || key == "recent") emptyList() else got?.groups.orEmpty()
-    val before = if (mine != null) "mine" else "fav"
+    val before = if (mine != null) "mine" else "fav"; val spot = LocalFocus.current
+    // Recordings is a page inside this one: leaving it goes back to the list it was opened from, and the highlight to the button that opened it.
+    var from by rememberSaveable { mutableStateOf("") }
+    fun plans(open: Boolean) { if (open) from = key; reset(); key = if (open) "plans" else from.ifEmpty { before }; spot.last = if (open) "guide" else "plans"; spot.claimed = false; spot.tick++ }
+    androidx.activity.compose.BackHandler(key == "plans") { plans(false) }
     fun open(t: Title) { live.line = shown; nav.open(t) }
     val title = when (key) { "plans" -> "Recordings"; "mine" -> "Your channels"; "fav" -> "Favourites"; "recent" -> "Watched lately"; else -> (list?.name ?: cat?.name.orEmpty()).raw }
     Column(Modifier.fillMaxSize()) {
@@ -94,7 +98,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
             if (groups.isNotEmpty()) Btn(if (group.isEmpty()) "All groups" else group.raw, { pick = "group" }, Modifier.widthIn(max = 200.dp), key = "group")
             if (key != "plans") Btn(if (find.isEmpty()) "Find a channel" else "“$find”", { if (find.isEmpty()) pick = "find" else { find = ""; page = 0 } }, Modifier.widthIn(max = 200.dp), key = "find", icon = "search")
             if (live.guideAt > 0 && key != "plans") Btn(if (timeline) "Channels" else "Guide", { timeline = !timeline }, key = "guide")
-            if (key == "plans") Btn("Channels", { reset(); key = before }, key = "guide") else if (!limited || app.plans.list.any { app.mayShow(it.channel) }) Btn("Recordings", { reset(); key = "plans" }, key = "plans", icon = "rec")
+            if (key == "plans") Btn("Channels", { plans(false) }, key = "guide") else if (!limited || app.plans.list.any { app.mayShow(it.channel) }) Btn("Recordings", { plans(true) }, key = "plans", icon = "rec")
             if (!limited && key != "plans") Btn("Add channels", { add = true }, icon = "plus")
         }
         when {
@@ -167,21 +171,21 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         if (p.stop > clock) { Spacer(Modifier.height(10.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { PlanButtons(app, t, p) } } } }
 }
 
-@Composable fun ChannelMenu(app: App, nav: Nav, t: Title, line: List<Title>, onClose: () -> Unit) {
+@Composable fun ChannelMenu(app: App, nav: Nav, t: Title, line: List<Title>, whole: Item? = null, onClose: () -> Unit) {
     val s = app.settings; val fav = Live.favourites(s).any { it.key == t.key }; var today by remember { mutableStateOf<List<Programme>?>(null) }; var before by remember { mutableStateOf<List<Programme>?>(null) }; val scope = rememberCoroutineScope()
     var since by remember { mutableStateOf<Long?>(null) }; var on by remember { mutableStateOf<Programme?>(null) }
     LaunchedEffect(t.key) { on = app.live.now(t); since = app.live.since(t) }
-    var kids by remember { mutableStateOf(false) }; if (kids) { KidsPick(app, t, onClose); return }
+    var kids by remember { mutableStateOf(false) }; if (kids) { Step({ kids = false }) { KidsPick(app, t, onClose) }; return }
     var one by remember { mutableStateOf<Programme?>(null) }; var long by remember { mutableStateOf(false) }
-    one?.let { p -> val now = System.currentTimeMillis(); Panel({ one = null }, 480.dp) { T(p.name.raw, size = 20, weight = FontWeight.SemiBold); T("${day(p.start)}, ${hour(p.start)} – ${hour(p.stop)}   ${ChannelName.tidy(t.name)}".raw, Modifier.padding(vertical = 6.dp), 14, color = C.dust); T(p.about.raw, Modifier.padding(bottom = 16.dp), 15, lines = 8)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(if (now in p.start until p.stop) "Watch" else "Close", { one = null; if (now in p.start until p.stop) { onClose(); app.live.line = line; nav.open(t) } }, main = true, first = true); PlanButtons(app, t, p) } }; return }
+    one?.let { p -> val now = System.currentTimeMillis(); Step({ one = null }) { Panel({ one = null }, 480.dp) { T(p.name.raw, size = 20, weight = FontWeight.SemiBold); T("${day(p.start)}, ${hour(p.start)} – ${hour(p.stop)}   ${ChannelName.tidy(t.name)}".raw, Modifier.padding(vertical = 6.dp), 14, color = C.dust); T(p.about.raw, Modifier.padding(bottom = 16.dp), 15, lines = 8)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(if (now in p.start until p.stop) "Watch" else "Close", { one = null; if (now in p.start until p.stop) { onClose(); app.live.line = line; nav.open(t) } }, main = true, first = true); PlanButtons(app, t, p) } } }; return }
     // Without a guide there's no end to go by.
-    if (long) { Pick("Record for how long?", listOfNotNull(on?.let { x -> Item("Until ${hour(x.stop).raw}", note = x.name.raw) { app.plans.add(t, x, true); onClose() } }) + listOf(30, 60, 90, 120, 180, 240).map { m -> Item(span(m * 60L)) { val now = System.currentTimeMillis(); app.plans.add(t, Programme(now, now + m * 60_000L, on?.name ?: ChannelName.tidy(t.name), ""), true); onClose() } }, { long = false }, "Many TV providers allow one stream at a time. Then watching another channel stops the recording."); return }
+    if (long) { Step({ long = false }) { Pick("Record for how long?", listOfNotNull(on?.let { x -> Item("Until ${hour(x.stop).raw}", note = x.name.raw) { app.plans.add(t, x, true); onClose() } }) + listOf(30, 60, 90, 120, 180, 240).map { m -> Item(span(m * 60L)) { val now = System.currentTimeMillis(); app.plans.add(t, Programme(now, now + m * 60_000L, on?.name ?: ChannelName.tidy(t.name), ""), true); onClose() } }, { long = false }, "Many TV providers allow one stream at a time. Then watching another channel stops the recording.") }; return }
     fun again(p: Programme) { onClose(); nav.go(Route.Tune(t, p)) }
     val l = today; val b = before
-    if (b != null) Pick(ChannelName.tidy(t.name).raw, b.map { p -> Item(p.name.raw, false, "${day(p.start)}, ${hour(p.start)}   ${p.about}".raw) { again(p) } }, onClose, if (b.isEmpty()) "The guide has nothing for this channel." else "Programmes that have already been on. Choose one to watch it.", keep = true)
-    else if (l != null) Pick(ChannelName.tidy(t.name).raw, l.map { p -> Item(p.name.raw, System.currentTimeMillis() in p.start until p.stop, "${day(p.start)}, ${hour(p.start)}   ${p.about}".raw) { one = p } }, onClose, if (l.isEmpty()) "The guide has nothing for this channel." else "Choose one to record it or be reminded.", keep = true)
-    else Pick(ChannelName.tidy(t.name).raw, listOfNotNull(
+    if (b != null) Step({ before = null }) { Pick(ChannelName.tidy(t.name).raw, b.map { p -> Item(p.name.raw, false, "${day(p.start)}, ${hour(p.start)}   ${p.about}".raw) { again(p) } }, onClose, if (b.isEmpty()) "The guide has nothing for this channel." else "Programmes that have already been on. Choose one to watch it.", keep = true) }
+    else if (l != null) Step({ today = null }) { Pick(ChannelName.tidy(t.name).raw, l.map { p -> Item(p.name.raw, System.currentTimeMillis() in p.start until p.stop, "${day(p.start)}, ${hour(p.start)}   ${p.about}".raw) { one = p } }, onClose, if (l.isEmpty()) "The guide has nothing for this channel." else "Choose one to record it or be reminded.", keep = true) }
+    else Pick(ChannelName.tidy(t.name).raw, listOfNotNull(whole,
         Item("Watch") { onClose(); app.live.line = line; nav.open(t) },
         on?.takeIf { p -> since.let { it != null && p.start > it } }?.let { p -> Item("Watch from the start", false, p.name.raw) { again(p) } },
         if (since != null && app.live.guideAt > 0) Item("Earlier programmes") { scope.launch { val now = System.currentTimeMillis(); before = app.live.programmes(t, since!!, now).filter { it.stop <= now && it.start >= since!! }.reversed() } } else null,
@@ -219,7 +223,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         val r = try { if (past != null) app.live.past(t, past) else app.live.request(t, app.settings) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
         if (r == null) { bad = "None of your add-ons or channel lists have a stream for it right now."; return@LaunchedEffect }
         Live.watched(app.settings, t); sent = true
-        if (app.settings[P.player] in setOf("in", "vlc")) nav.swap(Route.Play(r)) else start(r)
+        if (app.settings.player(r.title) in setOf("in", "vlc")) nav.swap(Route.Play(r)) else start(r)
     }
     Box(Modifier.fillMaxSize().padding(48.dp), Alignment.CenterStart) {
         if (bad.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { Logo(t, Modifier.size(158.dp, 89.dp).clip(RoundedCornerShape(6.dp))); Column { T(ChannelName.tidy(t.name).raw, size = 26, weight = FontWeight.Bold); T("Finding the channel", color = C.dust) } }

@@ -111,7 +111,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
     }
     fun percent(): Float = player?.let { p -> if (p.duration > 0) p.currentPosition * 100f / p.duration else 0f } ?: 0f
 
-    var chosen by remember { mutableStateOf(request.vlc ?: (s[P.player] == "vlc")) } // VLC rather than ExoPlayer
+    var chosen by remember { mutableStateOf(request.vlc ?: (s.player(request.title) == "vlc")) } // VLC rather than ExoPlayer
     val vlc = player as? VlcPlayer
     var audioShift by remember { mutableLongStateOf(0L) }
     val restart = remember { arrayOf<CompletableDeferred<Fault>?>(null) }
@@ -472,7 +472,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
     }
     val p = player
     fun close() { panel = ""; touched = System.currentTimeMillis() }
-    if (p != null && " in " in panel) { val two = panel.startsWith("subs2"); val l = panel.substringAfterLast(' ')
+    Step(above(panel)?.let { up -> { panel = up; touched = System.currentTimeMillis() } }) { if (p != null && " in " in panel) { val two = panel.startsWith("subs2"); val l = panel.substringAfterLast(' ')
         Pick(langName(l), found.filter { lang2(it.lang) == l }.take(40).mapIndexed { n, x -> Item(if (x.name.isEmpty()) "${langName(x.lang)} ${n + 1}" else x.name.raw, (if (two) second else side)?.label == labelOf(x), x.from.raw) { scope.launch { if (two) loadSecond(labelOf(x), x.url, x.lang) else { keepSub("add", x.lang, x.name); loadSub(labelOf(x), x.url, x.lang, x.exact) } } } }, ::close) }
     else if (p != null) when (panel) {
         "subs", "subs all" -> {
@@ -558,7 +558,14 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             for ((k, x) in rows) Row(Modifier.padding(vertical = 3.dp)) { T(k, Modifier.width(130.dp), 15, color = C.dust); T(x, size = 15, lines = 2) }
             Spacer(Modifier.height(12.dp)); Btn("Close", ::close, first = true)
         }
-    }
+    } }
+}
+
+/** The menu each of the player's menus is opened from. */
+private fun above(panel: String): String? = when (panel) {
+    "", "subs", "subs all", "audio", "more", "channels" -> null
+    "subs2", "subs far", "subs own" -> "subs"; "subs2 far" -> "subs2"
+    else -> if (" in " in panel) (if (panel.startsWith("subs2")) "subs2 far" else "subs far") else "more"
 }
 
 fun speedLine(w: Swarm) = "${bytes(w.down.toLong())}/s from ${w.peers} ${if (w.peers == 1) "peer" else "peers"}"
