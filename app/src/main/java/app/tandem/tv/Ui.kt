@@ -145,8 +145,12 @@ private class OwnPress {
     var focused by remember { mutableStateOf(false) }
     val scale = animateFloatAsState(if (focused) grow else 1f, label = "grow"); val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val shape = RoundedCornerShape(round)
+    // A button that's built anew before it got the highlight leaves it to its successor.
+    val waiting = remember { booleanArrayOf(false) }; DisposableEffect(memory) { onDispose { if (waiting[0]) memory.claimed = false } }
     LaunchedEffect(memory.tick, key) {
-        if (!memory.claimed && (memory.last == key || (memory.last == null && first))) { memory.claimed = true; withFrameNanos { }; runCatching { ask.requestFocus() } }
+        if (!memory.claimed && (memory.last == key || (memory.last == null && first))) {
+            memory.claimed = true; waiting[0] = true; withFrameNanos { }; waiting[0] = false; runCatching { ask.requestFocus() }
+        }
     }
     val list = LocalPinnableContainer.current; val safe = remember(list) { list?.let { SafePin(it) } }
     CompositionLocalProvider(LocalPinnableContainer provides safe) { Box(

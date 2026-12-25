@@ -57,7 +57,8 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
 @Composable fun MainScreen(app: App, nav: Nav) {
     val holder = rememberSaveableStateHolder()
     val focus = remember { mutableStateMapOf<String, Boolean>() }
-    val railOpen by remember { derivedStateOf { focus.values.any { it } } }
+    // Only the remote opens the menu. When what had the highlight is gone, Android hands it to the menu for a moment, and that must not show.
+    val inRail by remember { derivedStateOf { focus.values.any { it } } }; var stray by remember { mutableStateOf(false) }; val railOpen = inRail && !stray
     var leaving by remember { mutableStateOf(false) }
     val profile = app.profile!!
     val shown = tabs.filter { (k, _) -> val kid = profile.kid; when (k) { "settings", "open" -> !profile.limited; "live" -> profile.age == 0 || kid.live != "off"; "search" -> profile.age == 0 || kid.search; "discover" -> profile.age == 0 || kid.discover; else -> true } }
@@ -66,7 +67,7 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
     val open = remember { androidx.compose.ui.focus.FocusRequester() }
     // Back goes to the menu first. From there, or where the menu can't be selected (a touch screen), it asks about leaving.
     var asked by remember { mutableLongStateOf(0L) }
-    BackHandler(nav.stack.size == 1) { asked = android.os.SystemClock.uptimeMillis(); if (railOpen || !runCatching { open.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }.getOrDefault(false)) leaving = true }
+    BackHandler(nav.stack.size == 1) { asked = android.os.SystemClock.uptimeMillis(); if (railOpen || !runCatching { open.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }.getOrDefault(false)) leaving = true; stray = false }
     // Leaving the menu goes back to where the highlight was, not to whatever happens to be nearest.
     val spot = nav.spot(nav.tab); val scope = rememberCoroutineScope(); val mover = androidx.compose.ui.platform.LocalFocusManager.current
     val toward = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) Key.DirectionLeft else Key.DirectionRight
@@ -74,8 +75,9 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
         spot.claimed = false; spot.tick++; repeat(3) { withFrameNanos { } }
         if (!spot.claimed) { spot.claimed = true; mover.moveFocus(if (toward == Key.DirectionLeft) androidx.compose.ui.focus.FocusDirection.Left else androidx.compose.ui.focus.FocusDirection.Right) }
     } }
-    // Only the remote opens the menu. If the highlight ends up here by itself, because what it was on is gone, it goes back to the page.
-    LaunchedEffect(railOpen) { if (railOpen && spot.last != null && android.os.SystemClock.uptimeMillis() - maxOf(asked, Keys.moved) > 700) goBack() }
+    fun hold(key: String, on: Boolean) { if (on && !inRail) stray = spot.last != null && android.os.SystemClock.uptimeMillis() - maxOf(asked, Keys.moved) > 700; focus[key] = on }
+    // The list it came from takes the highlight back first. Otherwise it goes to the page, and if there's nothing on it to select, the menu does open.
+    LaunchedEffect(inRail, stray) { if (inRail && stray) { delay(180); goBack(); delay(500); stray = false } }
     // The menu lies over the page, so opening it doesn't push everything aside.
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(start = 68.dp).focusGroup()) { holder.SaveableStateProvider(nav.tab) { FocusScope(nav.spot(nav.tab)) { Arrive {
@@ -89,8 +91,8 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
         Column(Modifier.fillMaxHeight().width(if (railOpen) 200.dp else 68.dp).padding(horizontal = 10.dp, vertical = 24.dp).focusProperties { onEnter = { runCatching { open.requestFocus() } } }.focusGroup().onPreviewKeyEvent { e -> (e.key == toward).also { if (it && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) goBack() } }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             CompositionLocalProvider(LocalFocus provides remember { FocusMemory().apply { claimed = true } }) {
                 @Composable fun entry(key: String, label: String, on: Boolean, act: () -> Unit, icon: @Composable (androidx.compose.ui.graphics.Color) -> Unit) =
-                    Press(key, act, Modifier.fillMaxWidth().height(if (nav.corner == null) 44.dp else 38.dp).then(if (on) Modifier.focusRequester(open) else Modifier).onFocused { focus[key] = it }, label = label, on = on) { f ->
-                        val c = if (f) C.ink else if (on) LocalAccent.current else C.dust
+                    Press(key, act, Modifier.fillMaxWidth().height(if (nav.corner == null) 44.dp else 38.dp).then(if (on) Modifier.focusRequester(open) else Modifier).onFocused { hold(key, it) }, backFocused = if (stray) androidx.compose.ui.graphics.Color.Transparent else C.linen, label = label, on = on) { f ->
+                        val c = if (f && !stray) C.ink else if (on) LocalAccent.current else C.dust
                         Row(Modifier.fillMaxHeight().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) { icon(c); if (railOpen) { Spacer(Modifier.width(14.dp)); T(label, Modifier.graphicsLayer { alpha = shade.value }, color = c, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, lines = 1) } }
                     }
                 entry("profile", "${profile.name.opening}, switch profile", false, { app.leave() }) { Avatar(profile, 24.dp) }
@@ -387,11 +389,13 @@ private val searchHints = mapOf("" to "Films and shows", "movie" to "Films", "se
 }
 
 @Composable fun CalendarTab(app: App, nav: Nav) {
-    var month by rememberSaveable { mutableIntStateOf(0) }; var eps by remember { mutableStateOf<List<Pair<Title, Episode>>?>(null) }
+    var month by rememberSaveable { mutableIntStateOf(0) }; val who = app.profile?.id.orEmpty(); val eps = nav.airing?.takeIf { it.first == who }?.second
     val shows = app.library.entries.values.filter { it.title.type == "series" && !it.dropped && app.mayShow(it.title) && (it.watchlist || it.videos.isNotEmpty()) }.map { it.title }
-    LaunchedEffect(shows.size) { val gate = kotlinx.coroutines.sync.Semaphore(4); eps = coroutineScope { shows.map { t -> async { gate.acquire(); try { app.addons.meta("series", t.id)?.episodes.orEmpty().filter { it.aired > 0 && it.season > 0 }.map { t to it } } finally { gate.release() } } }.awaitAll().flatten() } }
+    LaunchedEffect(shows.size) { val gate = kotlinx.coroutines.sync.Semaphore(4); nav.airing = who to coroutineScope { shows.map { t -> async { gate.acquire(); try { app.addons.meta("series", t.id)?.episodes.orEmpty().filter { it.aired > 0 && it.season > 0 }.map { t to it } } finally { gate.release() } } }.awaitAll().flatten() } }
     val ym = YearMonth.now().plusMonths(month.toLong()); val zone = ZoneId.systemDefault()
-    val days = eps.orEmpty().map { Instant.ofEpochMilli(it.second.aired).atZone(zone).toLocalDate() to it }.filter { YearMonth.from(it.first) == ym }.groupBy({ it.first }, { it.second }).toSortedMap()
+    // Worked out apart from the page. Done in the middle of it, the buttons were built anew with every month, and the highlight fell off them into the side menu.
+    val ids = shows.map { it.id }.toSet()
+    val days = remember(eps, ym, ids) { eps.orEmpty().filter { it.first.id in ids }.map { Instant.ofEpochMilli(it.second.aired).atZone(zone).toLocalDate() to it }.filter { YearMonth.from(it.first) == ym }.groupBy({ it.first }, { it.second }).toSortedMap() }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(32.dp, 28.dp, 32.dp, 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             T((ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Lang.locale) + " " + ym.year).raw, Modifier.width(220.dp), 24, FontWeight.Bold); Btn("Earlier", { month-- }); Btn("This month", { month = 0 }, first = true); Btn("Later", { month++ })

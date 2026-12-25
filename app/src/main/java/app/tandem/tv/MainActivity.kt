@@ -54,6 +54,8 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     var hero by mutableStateOf<Title?>(null); var sub by mutableStateOf("")
     /** What the search page offered last, and for which words, so coming back finds it there. */
     var hints by mutableStateOf<List<Title>>(emptyList()); var hinted = ""
+    /** The calendar's episodes and whose they are, so coming back from one finds the same list. */
+    var airing by mutableStateOf<Pair<String, List<Pair<Title, Episode>>>?>(null)
     /** Words the TV was asked to look for, until the search page takes them. */
     var find by mutableStateOf("")
     val top get() = stack.last()
