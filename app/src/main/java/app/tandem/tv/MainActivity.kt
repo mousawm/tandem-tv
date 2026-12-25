@@ -50,6 +50,10 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     private val spots = HashMap<String, FocusMemory>(); fun spot(tab: String) = spots.getOrPut(tab) { FocusMemory() }
     /** The rows on Home as they were last shown, so coming back finds them in place at once. */
     val rows = HashMap<String, List<Title>>()
+    /** The title Home is about, and the line under its name. */
+    var hero by mutableStateOf<Title?>(null); var sub by mutableStateOf("")
+    /** What the search page offered last, and for which words, so coming back finds it there. */
+    var hints by mutableStateOf<List<Title>>(emptyList()); var hinted = ""
     /** Words the TV was asked to look for, until the search page takes them. */
     var find by mutableStateOf("")
     val top get() = stack.last()
@@ -64,7 +68,7 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     fun go(r: Route) { clear(r); stack += Screen(r) }
     fun swap(r: Route) { clear(r); stack[stack.lastIndex] = Screen(r) }
     fun back(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
-    fun reset() { stack.clear(); spots.clear(); rows.clear(); stack += Screen(Route.Main); tab = "home" }
+    fun reset() { stack.clear(); spots.clear(); rows.clear(); hints = emptyList(); hinted = ""; hero = null; sub = ""; stack += Screen(Route.Main); tab = "home" }
 
     fun open(t: Title) = if (t.type == "torrent") go(Route.Files("magnet:?xt=urn:btih:${t.id.removePrefix("torrent:")}", null, t.name)) else go(if (t.live) Route.Tune(t) else Route.Details(t))
 }
@@ -115,6 +119,7 @@ object Pip {
     fun enter(a: android.app.Activity) { if (android.os.Build.VERSION.SDK_INT >= 26) runCatching { a.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()) }.onFailure { Log.add("Player", "No small picture: ${it.message}") } }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable private fun Root(app: App, nav: Nav, pending: Intent?, handled: () -> Unit) {
     // Reading the profile here redraws everything in its colours and language when someone else starts watching.
     val who = app.profile; val look = app.settings[P.theme]; remember(who?.id) { who }; remember(look) { C.theme = C.themes.getValue(look); look }
@@ -124,7 +129,7 @@ object Pip {
     var install by remember { mutableStateOf<String?>(null) }
     // Arabic runs from right to left. The player keeps its own direction, since time always runs the same way on its bar.
     val way = if (Lang.rtl && nav.top.route !is Route.Play) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
-    CompositionLocalProvider(LocalAccent provides accent, androidx.compose.ui.platform.LocalLayoutDirection provides way) {
+    CompositionLocalProvider(LocalAccent provides accent, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides Calm, androidx.compose.ui.platform.LocalLayoutDirection provides way) {
         Box(Modifier.fillMaxSize().background(C.curtain)) {
             val profile = app.profile
             if (profile == null) { FocusScope { WhoScreen(app) { nav.reset(); nav.corner = null; app.enter(it) } }; return@Box }
@@ -153,13 +158,13 @@ object Pip {
                 FocusScope(screen.focus) {
                     when (val r = screen.route) {
                         Route.Main -> MainScreen(app, nav)
-                        is Route.Details -> DetailsScreen(app, nav, r)
+                        is Route.Details -> Arrive { DetailsScreen(app, nav, r) }
                         is Route.Tune -> TuneScreen(app, nav, r.title, r.past)
-                        is Route.Sources -> SourcesScreen(app, nav, r)
-                        is Route.Files -> FilesScreen(app, nav, r)
+                        is Route.Sources -> Arrive { SourcesScreen(app, nav, r) }
+                        is Route.Files -> Arrive { FilesScreen(app, nav, r) }
                         is Route.Remote -> RemoteScreen(app, r.request) { nav.back() }
-                        is Route.Clips -> ClipsScreen(nav, r.title, r.clips)
-                        is Route.Whole -> WholeScreen(app, nav, r)
+                        is Route.Clips -> Arrive { ClipsScreen(nav, r.title, r.clips) }
+                        is Route.Whole -> Arrive { WholeScreen(app, nav, r) }
                         is Route.Trailer -> TrailerScreen(r.clip) { if (nav.top === screen) nav.back() }
                         is Route.Play -> {}
                     }

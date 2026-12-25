@@ -37,9 +37,20 @@ data class Episode(val id: String, val season: Int, val number: Int, val name: S
 }
 
 /** A trailer or other short video on YouTube. */
-data class Clip(val name: String, val id: String, val kind: String = "Trailer") {
+data class Clip(val name: String, val id: String, val kind: String = "Trailer", val official: Boolean = false) {
     val url get() = "https://www.youtube.com/watch?v=$id"
     val still get() = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+    /** Lower comes first: the official trailer, other trailers, teasers, everything else, and what fans made last. */
+    val rank: Int get() {
+        val n = name.lowercase(); val formal = official || "official" in n; val teaser = "teaser" in n || kind.equals("Teaser", true)
+        return when {
+            Regex("\\b(fan[ -]?made|concept|reaction|review|parody|breakdown|explained)\\b").containsMatchIn(n) -> 6
+            kind.lowercase() !in setOf("trailer", "teaser") && "trailer" !in n && !teaser -> 5
+            teaser -> if (formal) 3 else 4
+            else -> if (formal) 0 else 1
+        }
+    }
+    companion object { fun order(l: List<Clip>) = l.distinctBy { it.id }.sortedBy { it.rank } }
 }
 
 data class Meta(

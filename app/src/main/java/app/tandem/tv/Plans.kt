@@ -163,6 +163,7 @@ class Recorder : Service() {
     val all = app.plans.list.filter { app.mayShow(it.channel) }; val coming = all.filter { it.state in setOf("", "now") }.sortedBy { it.start }; val done = all.filter { it.state !in setOf("", "now") }.sortedByDescending { it.start }
     fun play(p: Plan) { nav.go(Route.Play(PlayRequest(Title("past", "${p.channel.id}@rec:${p.id}", p.name, p.channel.poster, about = p.about), null, "rec:${p.id}", Source(ChannelName.tidy(p.channel.name), p.name, p.name, Uri.fromFile(File(p.file)).toString(), "", -1, emptyList(), emptyMap(), emptyList(), File(p.file).name, "", 0, p.size, -1, emptyList(), 0), null, emptyList(), p.place))) }
     fun gone(p: Plan) = p.file.isNotEmpty() && !File(p.file).exists()
+    Follow((coming + done).map { "plan${it.id}" })
     if (all.isEmpty()) Notice("No recordings yet", if (app.live.guideAt > 0) "Choose a programme in the guide, or hold OK on a channel, to record it or be reminded." else "Hold OK on a channel to record it.", Modifier.padding(32.dp, 40.dp))
     else LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(32.dp, 4.dp, 48.dp, 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         fun rows(title: String, l: List<Plan>) { if (l.isEmpty()) return

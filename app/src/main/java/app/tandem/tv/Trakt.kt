@@ -269,7 +269,7 @@ class Trakt(private val settings: Settings, private val net: Net, private val li
     val browsable get() = settings[P.traktId].isNotEmpty()
     suspend fun related(t: Title): List<Title> = read(call("GET", "/${if (t.type == "movie") "movies" else "shows"}/${t.id}/related?extended=full&limit=20", auth = false), t.type)
     suspend fun clips(t: Title): List<Clip> = JSONArray(call("GET", "/${if (t.type == "movie") "movies" else "shows"}/${t.id}/videos", auth = false)).objects().filter { it.str("site").equals("youtube", true) }
-        .mapNotNull { o -> Regex("(?:v=|youtu\\.be/)([\\w-]{6,})").find(o.str("url"))?.let { Clip(o.str("title"), it.groupValues[1], o.str("type").replaceFirstChar { c -> c.uppercase() }) } }
+        .mapNotNull { o -> Regex("(?:v=|youtu\\.be/)([\\w-]{6,})").find(o.str("url"))?.let { Clip(o.str("title"), it.groupValues[1], o.str("type").replaceFirstChar { c -> c.uppercase() }, o.optBoolean("official")) } }
 
     private companion object { const val PAGE = 40 }
 }

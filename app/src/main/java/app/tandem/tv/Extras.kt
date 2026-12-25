@@ -202,14 +202,24 @@ fun watchClip(context: Context, c: Clip): Boolean = Intent(Intent.ACTION_VIEW, U
     runCatching { context.startActivity(i) }.isSuccess }
 const val NO_YOUTUBE = "Install YouTube on this TV to watch trailers."
 
-@Composable fun ClipsScreen(nav: Nav, title: Title, clips: List<Clip>) {
+private val clipNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+private fun Clip.named() = clipNames[id]?.let { copy(name = it) } ?: this
+/** Most add-ons only number the trailers, so YouTube is asked what they're really called. The official one comes first. */
+suspend fun nameClips(net: Net, l: List<Clip>): List<Clip> = coroutineScope {
+    l.take(12).filter { Regex(".* \\d+").matches(it.name) && it.name.startsWith(it.kind) && !clipNames.containsKey(it.id) }
+        .map { c -> async { runCatching { org.json.JSONObject(net.text("https://www.youtube.com/oembed?format=json&url=" + Uri.encode(c.url), 6)).getString("title") }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { clipNames[c.id] = it } } }.awaitAll()
+    Clip.order(l.map { it.named() })
+}
+
+@Composable fun ClipsScreen(nav: Nav, title: Title, given: List<Clip>) {
     val context = LocalContext.current; var bad by remember { mutableStateOf(false) }
+    var clips by remember { mutableStateOf(Clip.order(given.map { it.named() })) }; LaunchedEffect(Unit) { clips = nameClips((context.applicationContext as App).net, given) }
     Box(Modifier.fillMaxSize()) {
         Backdrop(title)
         Column(Modifier.padding(top = 36.dp)) {
             T(title.name, Modifier.padding(horizontal = 48.dp), 26, FontWeight.Bold, lines = 1)
             T(if (bad) NO_YOUTUBE else if ((context.applicationContext as App).settings[P.trailers] == "out") "${clips.size} trailers and clips. They open in YouTube." else "${clips.size} trailers and clips", Modifier.padding(48.dp, 4.dp), 14, color = if (bad) C.bad else C.dust)
-            LazyVerticalGrid(GridCells.Adaptive(210.dp), contentPadding = PaddingValues(48.dp, 14.dp, 48.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            PosterGrid(210.dp, edge = 48.dp, top = 14.dp, gap = 16.dp) {
                 itemsIndexed(clips, key = { _, c -> c.id }) { i, c -> Column {
                     Press("clip${c.id}", { bad = !nav.watch(context, c) }, Modifier.fillMaxWidth().aspectRatio(16 / 9f), first = i == 0, round = 5.dp, grow = 1.05f, back = C.fold, ring = true, label = c.name) { AsyncImage(c.still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     Spacer(Modifier.height(8.dp)); T(c.name, size = 14, lines = 2); if (!c.name.startsWith(c.kind)) T(c.kind, size = 13, color = C.dust, lines = 1)

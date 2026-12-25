@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -58,9 +60,9 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     val e = app.library[t]
     var season by rememberSaveable { mutableIntStateOf(-1) }; var menu by remember { mutableStateOf<Episode?>(null) }; var more by remember { mutableStateOf(false) }; var bad by remember { mutableStateOf("") }
     val context = LocalContext.current; var with by remember { mutableStateOf(false) }
-    var clips by remember(m?.clips) { mutableStateOf(m?.clips.orEmpty()) }; var alike by remember { mutableStateOf<List<Title>>(emptyList()) }; var hold by remember { mutableStateOf<Title?>(null) }
+    var clips by remember(m?.clips) { mutableStateOf(Clip.order(m?.clips.orEmpty())) }; var alike by remember { mutableStateOf<List<Title>>(emptyList()) }; var hold by remember { mutableStateOf<Title?>(null) }
     val known = t.id.startsWith("tt")
-    LaunchedEffect(m) { if (m != null && known && app.trakt.browsable) runCatching { app.trakt.clips(t) }.getOrNull()?.let { l -> clips = (l + clips).distinctBy { it.id } } }
+    LaunchedEffect(m) { if (m != null) { if (known && app.trakt.browsable) runCatching { app.trakt.clips(t) }.getOrNull()?.let { l -> clips = Clip.order(l + clips) }; clips = nameClips(app.net, clips) } }
     LaunchedEffect(m) { if (m != null && alike.isEmpty() && t.type in setOf("movie", "series")) alike = (if (known && app.trakt.browsable) runCatching { app.trakt.related(t) }.getOrDefault(emptyList()) else emptyList()).ifEmpty { runCatching { app.addons.similar(m) }.getOrDefault(emptyList()) }.filter(app::mayShow) }
     val current = if (m == null || m.episodes.isEmpty()) null else (if (e.resuming) m.episodes.firstOrNull { it.id == e.lastVideo } else nextEpisode(m, e.videos)) ?: m.episodes.first()
     if (season < 0 && current != null) season = current.season
@@ -88,7 +90,10 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
             } } }
             if (bad.isNotEmpty()) item { T(bad, color = C.bad) }
             if (m != null && m.episodes.isNotEmpty()) {
-                item(key = "seasons") { Across { LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(m.episodes.map { it.season }.distinct()) { n -> Btn(if (n == 0) "Specials" else "Season $n", { season = n }, main = n == season, key = "s$n", onLong = {
+                item(key = "seasons") { Across {
+                    // Coming to the seasons from above or below lands on the one that's open.
+                    val nums = m.episodes.map { it.season }.distinct(); val seat = remember { androidx.compose.ui.focus.FocusRequester() }
+                    LazyRow(Modifier.padding(top = 10.dp).focusProperties { onEnter = { runCatching { seat.requestFocus() } } }.focusGroup(), rememberLazyListState((nums.indexOf(season) - 2).coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(nums) { n -> Btn(if (n == 0) "Specials" else "Season $n", { season = n }, if (n == season) Modifier.focusRequester(seat) else Modifier, main = n == season, key = "s$n", onLong = {
                     val eps = m.episodes.filter { it.season == n && it.out() }; app.library.mark(t, eps, eps.any { e.videos[it.id]?.watched != true }, m) }) } } } }
                 item(key = "hint") { T("Hold OK on a season or episode to mark it watched.", size = 13, color = C.dust) }
                 items(m.episodes.filter { it.season == season }, key = { it.id }) { ep ->

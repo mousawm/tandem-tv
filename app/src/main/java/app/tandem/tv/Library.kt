@@ -115,7 +115,7 @@ class Library(private val file: File, private val scope: CoroutineScope) {
         change(t) { e ->
             val ids = eps.map { it?.id ?: t.id }
             val videos = if (watched) e.videos + ids.associateWith { Progress(0, e.videos[it]?.dur ?: 0, true, now) } else e.videos - ids.toSet()
-            e.copy(videos = videos, at = if (watched) now else e.at, lastVideo = if (watched) ids.last() else e.lastVideo, next = meta?.let { nextEpisode(it, videos) } ?: if (watched) e.next else null)
+            e.copy(videos = videos, at = if (watched) now else e.at, lastVideo = if (watched) ids.last() else e.lastVideo, next = if (meta != null) nextEpisode(meta, videos) else if (watched) e.next else null)
         }
         if (tell) onWatched(t, eps, watched)
     }

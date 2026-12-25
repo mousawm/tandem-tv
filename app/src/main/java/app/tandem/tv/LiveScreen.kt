@@ -65,7 +65,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     val kid = app.profile?.takeIf { it.age > 0 }?.kid; val mine = kid?.channels.orEmpty().takeIf { kid?.live == "picked" }
     val cats = app.addons.catalogs().filter { it.type in liveTypes && !it.needsSearch }
     var key by rememberSaveable { mutableStateOf("") }; var group by rememberSaveable { mutableStateOf("") }; var find by rememberSaveable { mutableStateOf("") }; var timeline by rememberSaveable { mutableStateOf(false) }
-    var pick by remember { mutableStateOf("") }; var menu by remember { mutableStateOf<Title?>(null) }; var add by remember { mutableStateOf(false) }
+    var pick by remember { mutableStateOf("") }; var menu by remember { mutableStateOf<Title?>(null) }; var add by remember { mutableStateOf(false) }; var land by remember { mutableStateOf(false) }
     val fav = remember(s.raw("live.fav")) { Live.favourites(s) }; val recent = remember(s.raw("live.recent")) { Live.recent(s) }
     if (mine != null && key != "plans") key = "mine" else if (key.isEmpty() || key == "mine") key = if (fav.isNotEmpty()) "fav" else live.lists.firstOrNull()?.id ?: cats.firstOrNull()?.key ?: "fav"
     val list = live.lists.firstOrNull { it.id == key }; val cat = cats.firstOrNull { it.key == key }
@@ -91,6 +91,9 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     fun plans(open: Boolean) { if (open) from = key; reset(); key = if (open) "plans" else from.ifEmpty { before }; spot.last = if (open) "guide" else "plans"; spot.claimed = false; spot.tick++ }
     androidx.activity.compose.BackHandler(key == "plans") { plans(false) }
     fun open(t: Title) { live.line = shown; nav.open(t) }
+    // Finding a channel puts the highlight on the first one found, once the box has closed and given the highlight back.
+    val here = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(land, got, shown.firstOrNull()?.key, here) { if (land && here && shown.isNotEmpty() && (got != null || (list == null && cat == null))) { delay(80); land = false; spot.last = (if (timeline && live.guideAt > 0) "row" else "live/") + shown[0].key; spot.claimed = false; spot.tick++ } }
     val title = when (key) { "plans" -> "Recordings"; "mine" -> "Your channels"; "fav" -> "Favourites"; "recent" -> "Watched lately"; else -> (list?.name ?: cat?.name.orEmpty()).raw }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(32.dp, 28.dp, 32.dp, 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -114,7 +117,8 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
             else -> {
                 val grid = rememberLazyGridState()
                 LaunchedEffect(grid, shown.size, done) { snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (!done && cat != null && it >= shown.size - 12) { done = true; page++ } } }
-                LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), grid, PaddingValues(32.dp, 10.dp, 48.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                val keys = remember(shown) { shown.map { "live/${it.key}" } }; Follow(keys); Reach(keys, grid::shows) { grid.scrollToItem(it) }
+                PosterGrid(150.dp, Modifier.fillMaxSize(), grid, gap = 16.dp) {
                     itemsIndexed(shown, key = { _, t -> t.key }) { _, t -> ChannelTile(app, t, "live/${t.key}", { open(t) }, Modifier.fillMaxWidth(), { menu = t }) }
                 }
             }
@@ -127,7 +131,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
             cats.forEach { c -> add(Item(c.name.raw, c.key == key, c.addon.name.raw) { reset(); key = c.key }) }
         }, { pick = "" })
         "group" -> Pick("Group", listOf(Item("All groups", group.isEmpty()) { reset() }) + groups.map { g -> Item(g.raw, g == group) { reset(); group = g } }, { pick = "" })
-        "find" -> Ask("Find a channel", "Part of its name", { pick = "" }, save = "Find") { page = 0; if (cat != null) { got = null; again++ }; find = it.trim() }
+        "find" -> FindChannel(app, mine ?: got?.list.orEmpty(), { pick = "" }, { t, l -> live.line = l; nav.open(t) }) { page = 0; got = null; again++; find = it.trim(); land = find.isNotEmpty() }
     }
     menu?.let { ChannelMenu(app, nav, it, shown) { menu = null } }
     if (add) AddChannels(app, { add = false }) { l -> reset(); key = l.id; add = false }

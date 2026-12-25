@@ -407,7 +407,8 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
     }
     Box(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { e ->
         val n = e.nativeKeyEvent
-        if (error != null) return@onPreviewKeyEvent false
+        // One press leaves, instead of first only taking the highlight off the button.
+        if (error != null) return@onPreviewKeyEvent (n.keyCode == KeyEvent.KEYCODE_BACK && panel.isEmpty()).also { if (it && n.action == KeyEvent.ACTION_UP && !n.isCanceled) onExit() }
         val downPress = n.action == KeyEvent.ACTION_DOWN
         if (sleepy && n.keyCode != KeyEvent.KEYCODE_BACK) { if (downPress && n.repeatCount == 0) stay(); return@onPreviewKeyEvent true }
         when (n.keyCode) {

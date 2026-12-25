@@ -44,6 +44,7 @@ import coil3.toBitmap
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 
 /** The colours that change with the theme. */
@@ -80,6 +81,35 @@ val LocalFocus = compositionLocalOf { FocusMemory() }
     CompositionLocalProvider(LocalFocus provides memory, content = content)
 }
 
+/** Keeps the highlight in its row or list when the chosen thing leaves it, such as a show that was marked watched. It goes to whatever took its place, never to the side menu. */
+@Composable fun Follow(keys: List<String>) {
+    val memory = LocalFocus.current; val window = androidx.compose.ui.platform.LocalWindowInfo.current; val had = remember { arrayOf(keys) }
+    LaunchedEffect(keys) {
+        val was = had[0].indexOf(memory.last)
+        if (was >= 0 && memory.last !in keys) {
+            // The menu it was done from has to close first.
+            val next = Focus.after(had[0], was, keys); snapshotFlow { window.isWindowFocused }.first { it }; delay(60)
+            memory.last = next; memory.claimed = false; memory.tick++
+        }
+        had[0] = keys
+    }
+}
+
+object Focus {
+    /** What takes the place of number `was` of the old list: the next one that's still there, or else the last one before it. */
+    fun after(old: List<String>, was: Int, now: List<String>): String? { val left = now.toHashSet(); return old.drop(was + 1).firstOrNull { it in left } ?: old.take(was).lastOrNull { it in left } ?: now.firstOrNull() }
+}
+
+/** Brings the highlighted thing back into view when it has moved to another place in its list, or has to be found again. */
+@Composable fun Reach(keys: List<String>, shown: (Int) -> Boolean, go: suspend (Int) -> Unit) {
+    val memory = LocalFocus.current; val at = remember { intArrayOf(-1, -1) }
+    LaunchedEffect(memory.tick, keys) {
+        val i = keys.indexOf(memory.last); val moved = at[0] >= 0 && i != at[0] || !memory.claimed || memory.tick != at[1]; at[1] = memory.tick
+        if (i >= 0 && moved) { withFrameNanos { }; withFrameNanos { }; if (!shown(i)) go(i) }
+        at[0] = i
+    }
+}
+
 @Composable fun T(text: String, modifier: Modifier = Modifier, size: Int = 16, weight: FontWeight = FontWeight.Normal, color: Color = C.linen, lines: Int = Int.MAX_VALUE, center: Boolean = false) =
     BasicText(tr(text), if (size >= 18 && weight >= FontWeight.SemiBold) modifier.semantics { heading() } else modifier, TextStyle(color = color, fontSize = size.sp, fontWeight = weight, lineHeight = (size * 1.35f).sp, letterSpacing = if (size >= 24) (-0.3).sp else 0.sp,
         textAlign = if (center) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
@@ -113,18 +143,20 @@ private class OwnPress {
     val memory = LocalFocus.current
     val ask = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) grow else 1f, label = "grow")
+    val scale = animateFloatAsState(if (focused) grow else 1f, label = "grow"); val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val shape = RoundedCornerShape(round)
     LaunchedEffect(memory.tick, key) {
         if (!memory.claimed && (memory.last == key || (memory.last == null && first))) { memory.claimed = true; withFrameNanos { }; runCatching { ask.requestFocus() } }
     }
     val list = LocalPinnableContainer.current; val safe = remember(list) { list?.let { SafePin(it) } }
     CompositionLocalProvider(LocalPinnableContainer provides safe) { Box(
-        modifier.scale(scale).focusRequester(ask).onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (focused) { if (Keys.moved > memory.born) memory.claimed = true; if (memory.claimed) memory.last = key; onFocus() } } }
-            .clip(shape).background(if (focused && !ring) backFocused else back).then(if (ring && focused) Modifier.border(3.dp, LocalAccent.current, shape) else Modifier)
+        // What grows is only the picture. Lists measure the part that keeps its size, or they would keep moving to make room for it.
+        modifier.focusRequester(ask).onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (focused) { if (Keys.moved > memory.born) memory.claimed = true; if (memory.claimed) memory.last = key; onFocus() } } }
             .then(tr(label.orEmpty()).let { l -> Modifier.semantics { role = Role.Button; if (l.isNotEmpty()) contentDescription = l; if (on != null) selected = on } })
             .onPreviewKeyEvent(remember { OwnPress() }::other)
-            .combinedClickable(onLongClick = onLong, onClick = onClick),
+            .combinedClickable(touch, null, onLongClick = onLong, onClick = onClick)
+            .then(if (grow == 1f) Modifier else Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
+            .clip(shape).background(if (focused && !ring) backFocused else back).then(if (ring && focused) Modifier.border(3.dp, LocalAccent.current, shape) else Modifier).indication(touch, LocalIndication.current),
     ) { content(focused) } }
 }
 
@@ -189,6 +221,30 @@ fun Settings.poster(page: Choice) = get(page).ifEmpty { get(P.posterSize) }
     }
 }
 
+/** Posters in rows and columns. The chosen row always rests at the top, so going sideways never moves the page and going down moves it by one whole row. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable fun PosterGrid(min: Dp, modifier: Modifier = Modifier, state: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(), edge: Dp = 32.dp, top: Dp = 10.dp, gap: Dp = 14.dp, content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit) {
+    val rest = with(androidx.compose.ui.platform.LocalDensity.current) { top.toPx() }
+    CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides remember(rest) { RestAt(rest) }) {
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(min), modifier, state, PaddingValues(edge, top, 48.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
+    }
+}
+
+/** A page comes in softly instead of flashing up. Only its light changes, nothing on it moves. */
+@Composable fun Arrive(content: @Composable BoxScope.() -> Unit) {
+    val light = remember { androidx.compose.animation.core.Animatable(0f) }; LaunchedEffect(Unit) { light.animateTo(1f, androidx.compose.animation.core.tween(180)) }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = light.value }, content = content)
+}
+
+/** How menus, settings and button rows move: not at all while the choice is well in view, and only as far as needed when it nears an edge. */
+@OptIn(ExperimentalFoundationApi::class)
+object Calm : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val low = containerSize * .14f; val high = containerSize * .78f; val end = offset + size
+        return when { offset < low -> offset - low; end > high -> minOf(end - high, offset - low); else -> 0f }
+    }
+}
+
 /** Moves a list so that whatever is chosen always comes to rest `at` this far from where the list starts. Nothing before it is left cut in half. */
 @OptIn(ExperimentalFoundationApi::class)
 class RestAt(private val at: Float, private val fromRight: Boolean = false) : androidx.compose.foundation.gestures.BringIntoViewSpec {
@@ -247,10 +303,12 @@ private object Trail {
     fun stepBack() { back = android.os.SystemClock.uptimeMillis() }
     fun take(list: String): Int? = at[list].takeIf { android.os.SystemClock.uptimeMillis() - back < 600 }.also { back = 0 }
 }
-@Composable private fun leaving(onClose: () -> Unit): () -> Unit = LocalStep.current?.let { s -> { Trail.stepBack(); s() } } ?: onClose
+@Composable fun leaving(onClose: () -> Unit): () -> Unit = LocalStep.current?.let { s -> { Trail.stepBack(); s() } } ?: onClose
 
 /** `name` is what a screen reader says when it opens. */
-@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", content: @Composable ColumnScope.() -> Unit) { val leave = leaving(onClose); Dialog(leave, DialogProperties(usePlatformDefaultWidth = false)) {
+@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", high: Boolean = false, content: @Composable ColumnScope.() -> Unit) { val leave = leaving(onClose); Dialog(leave, DialogProperties(usePlatformDefaultWidth = false)) {
+    // Up high, so the TV keyboard doesn't cover what it writes.
+    if (high) { val w = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window; val y = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }; SideEffect { w?.setGravity(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL); w?.attributes = w?.attributes?.also { it.y = y } } }
     BackHandler(onBack = leave)
     Step(null) { Reading { FocusScope { Column(Modifier.width(width).heightIn(max = 470.dp).clip(RoundedCornerShape(10.dp)).background(C.fold).then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).padding(24.dp), content = content) } } }
 } }
