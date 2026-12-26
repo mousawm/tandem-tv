@@ -49,6 +49,7 @@ class App : Application(), SingletonImageLoader.Factory {
     /** Whether a film or channel is running right now. */
     @Volatile var playing = false
     @Volatile var front = false
+    val status by lazy { Status(this) }
     val kodi by lazy { KodiDoor(this) }
     /** Finishes with the film another player had, which a new one waits for. */
     @Volatile var leaving: kotlinx.coroutines.Job? = null
@@ -83,7 +84,7 @@ class App : Application(), SingletonImageLoader.Factory {
         simkl = Simkl(settings, net, library, scope); mal = Mal(settings, net, animeIds, addons, scope); cloud = Cloud(settings, net, p.name)
         addons.shelves = listOf(trakt, mal); addons.refresh()
         library.onWatchlist = { t, on -> trakt.watchlist(t, on); simkl.watchlist(t, on); mal.watchlist(t, on) }
-        library.onWatched = { t, eps, on -> trakt.watched(t, eps, on); simkl.watched(t, eps, on); if (on) mal.watched(t, eps) }
+        library.onWatched = { t, eps, on -> if (eps.none { it?.loose == true }) { trakt.watched(t, eps, on); simkl.watched(t, eps, on); if (on) mal.watched(t, eps) } }
         library.onRated = { t, n -> trakt.rated(t, n); simkl.rated(t, n) }
         scope.launch(Dispatchers.IO) { runCatching { net.useDns(settings[P.doh]) } }
         newEpisodes = emptyList(); sift(p)
@@ -142,7 +143,7 @@ class App : Application(), SingletonImageLoader.Factory {
             if (lib.progress(r.title, r.episode, r.video, pos, dur, settings.int(P.watchedAt), from, r.meta) && s[P.traktHistory]) t.watched(r.title, listOf(r.episode), true)
         }
     }
-    fun scrobble(action: String, r: PlayRequest, percent: Float) { if (r.title.type == "past") return; trakt.scrobble(action, r.title, r.episode, percent); simkl.scrobble(action, r.title, r.episode, percent) }
+    fun scrobble(action: String, r: PlayRequest, percent: Float) { if (r.title.type == "past" || r.episode?.loose == true) return; trakt.scrobble(action, r.title, r.episode, percent); simkl.scrobble(action, r.title, r.episode, percent) }
 
     fun changed(p: Profile) { profiles.put(p); if (profile?.id == p.id) { profile = p; sift(p); tick() } }
     fun delete(p: Profile) { profiles.remove(p); together -= p.id; companions.remove(p.id); File(filesDir, "library_${p.id}.json").delete(); KidTime.file(this, p.id).delete(); getSharedPreferences("settings_${p.id}", MODE_PRIVATE).edit().clear().apply() }
@@ -178,7 +179,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 val p = e.videos[e.lastVideo]
                 val b = WatchNextProgram.Builder().setType(if (e.title.type == "movie") TvContractCompat.WatchNextPrograms.TYPE_MOVIE else TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE)
                     .setWatchNextType(if (e.resuming) TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE else TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT)
-                    .setLastEngagementTimeUtcMillis(e.at).setTitle(e.title.name).setDescription(if (e.resuming) e.lastLabel else e.next?.let { "${it.code}  ${it.name}" }.orEmpty())
+                    .setLastEngagementTimeUtcMillis(e.at).setTitle(e.title.name).setDescription(if (e.resuming) e.lastLabel else e.next?.label.orEmpty())
                     .setPosterArtUri(Uri.parse(e.title.background.ifEmpty { e.title.poster })).setInternalProviderId(e.title.key)
                     .setIntentUri(Uri.parse(Intent(Intent.ACTION_VIEW, Uri.parse("tandem://title/${e.title.type}/${Uri.encode(e.title.id)}")).setComponent(ComponentName(this@App, MainActivity::class.java)).toUri(Intent.URI_INTENT_SCHEME)))
                 if (p != null && e.resuming) b.setLastPlaybackPositionMillis(p.pos.toInt()).setDurationMillis(p.dur.toInt())

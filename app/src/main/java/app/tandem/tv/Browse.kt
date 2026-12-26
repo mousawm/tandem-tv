@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
@@ -23,11 +24,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -80,25 +83,32 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
     LaunchedEffect(inRail, stray) { if (inRail && stray) { delay(180); goBack(); delay(500); stray = false } }
     // The menu lies over the page, so opening it doesn't push everything aside.
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().padding(start = 68.dp).focusGroup()) { holder.SaveableStateProvider(nav.tab) { FocusScope(nav.spot(nav.tab)) { Arrive {
+        // A page comes from the side of the menu it's on, below or above the last one.
+        val was = remember { arrayOf("") }; val step = remember(nav.tab) { tabs.indexOfFirst { it.first == nav.tab }.compareTo(tabs.indexOfFirst { it.first == was[0] }).takeIf { was[0].isNotEmpty() }?.let { (it * 22).dp } ?: 0.dp }; SideEffect { was[0] = nav.tab }
+        Box(Modifier.fillMaxSize().padding(start = 68.dp).focusGroup()) { holder.SaveableStateProvider(nav.tab) { FocusScope(nav.spot(nav.tab)) { CompositionLocalProvider(LocalMenu provides open) { Arrive(if (was[0].isEmpty()) minOf(nav.way, 0) else 0, step) {
             when (nav.tab) {
                 "home" -> HomeTab(app, nav); "live" -> LiveTab(app, nav); "discover" -> DiscoverTab(app, nav); "search" -> SearchTab(app, nav); "library" -> LibraryTab(app, nav)
-                "calendar" -> CalendarTab(app, nav); "open" -> OpenTab(app, nav); "settings" -> SettingsTab(app)
+                "calendar" -> CalendarTab(app, nav); "open" -> OpenTab(app, nav); "settings" -> SettingsTab(app, nav)
             }
-        } } } }
-        val shade = androidx.compose.animation.core.animateFloatAsState(if (railOpen) 1f else 0f, androidx.compose.animation.core.tween(160), label = "menu")
+        } } } } }
+        val shade = androidx.compose.animation.core.animateFloatAsState(if (railOpen) 1f else 0f, if (railOpen) Motion.of(340) else androidx.compose.animation.core.tween(170), label = "menu"); val showing by remember { derivedStateOf { shade.value > .01f } }
         Box(Modifier.graphicsLayer { alpha = shade.value }.fillMaxHeight().width(330.dp).background(fade(0f to C.curtain, .66f to C.curtain, 1f to C.curtain.copy(alpha = 0f))))
         Column(Modifier.fillMaxHeight().width(if (railOpen) 200.dp else 68.dp).padding(horizontal = 10.dp, vertical = 24.dp).focusProperties { onEnter = { runCatching { open.requestFocus() } } }.focusGroup().onPreviewKeyEvent { e -> (e.key == toward).also { if (it && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) goBack() } }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             CompositionLocalProvider(LocalFocus provides remember { FocusMemory().apply { claimed = true } }) {
                 @Composable fun entry(key: String, label: String, on: Boolean, act: () -> Unit, icon: @Composable (androidx.compose.ui.graphics.Color) -> Unit) =
-                    Press(key, act, Modifier.fillMaxWidth().height(if (nav.corner == null) 44.dp else 38.dp).then(if (on) Modifier.focusRequester(open) else Modifier).onFocused { hold(key, it) }, backFocused = if (stray) androidx.compose.ui.graphics.Color.Transparent else C.linen, label = label, on = on) { f ->
+                    Box { val tall = if (nav.corner == null) 44.dp else 38.dp; var lit by remember { mutableStateOf(false) }
+                    Press(key, act, Modifier.fillMaxWidth().height(tall).then(if (on) Modifier.focusRequester(open) else Modifier).onFocused { hold(key, it) }, backFocused = if (stray) androidx.compose.ui.graphics.Color.Transparent else C.linen, label = label, on = on) { f ->
                         val c = if (f && !stray) C.ink else if (on) LocalAccent.current else C.dust
-                        Row(Modifier.fillMaxHeight().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) { icon(c); if (railOpen) { Spacer(Modifier.width(14.dp)); T(label, Modifier.graphicsLayer { alpha = shade.value }, color = c, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, lines = 1) } }
+                        SideEffect { lit = f && !stray }
+                        Row(Modifier.fillMaxHeight().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) { icon(c) }
                     }
+                    // The words lie beside the menu, so they can fade out after it has closed without being in the way of the highlight.
+                    if (railOpen || showing) Box(Modifier.height(tall).wrapContentWidth(Alignment.Start, true).graphicsLayer { alpha = (shade.value * 2 - 1).coerceAtLeast(0f); translationX = (1 - shade.value) * -16.dp.toPx() * (if (Lang.rtl) -1 else 1) }.padding(start = 50.dp).clearAndSetSemantics { }, Alignment.CenterStart) { T(label, color = if (lit) C.ink else if (on) LocalAccent.current else C.dust, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, lines = 1) }
+                }
                 entry("profile", "${profile.name.opening}, switch profile", false, { app.leave() }) { Avatar(profile, 24.dp) }
                 Spacer(Modifier.height(14.dp))
                 if (nav.corner != null) { entry("grow", "Full screen", false, { nav.grow() }) { Icon("grow", it) }; entry("stop", "Stop", false, { nav.corner = null }) { Icon("close", it) } }
-                for ((k, l) in shown) { if (k == "settings") Spacer(Modifier.weight(1f)); entry(k, l, nav.tab == k, { nav.tab = k }) { Icon(k, it) } }
+                for ((k, l) in shown) { if (k == "settings") Spacer(Modifier.weight(1f)); entry(k, l, nav.tab == k, { if (nav.tab == k) goBack() else nav.tab = k }) { Icon(k, it) } }
             }
         }
     }
@@ -140,30 +150,25 @@ fun saveRows(app: App, rows: List<Pair<HomeRow, Boolean>>) = app.settings.put("h
             // Titles from Trakt, Simkl and MyAnimeList come without a description.
             hero?.takeIf { it.about.isEmpty() && !it.live && it.type != "torrent" && it.key !in more }?.let { h -> app.addons.meta(h.type, h.id)?.let { m -> val t = h.with(m.title); more[h.key] = t; app.library.fill(t) } }
         }
-        androidx.compose.animation.Crossfade(behind?.takeIf { !it.live }?.let { more[it.key] ?: it }?.let { it.background.ifEmpty { it.poster } }.orEmpty(), Modifier.align(Alignment.TopEnd).fillMaxWidth(.8f).height(400.dp), androidx.compose.animation.core.tween(380), "picture") { url ->
-            if (url.isNotEmpty()) Box(Modifier.fillMaxSize()) {
-                AsyncImage(url, null, Modifier.fillMaxSize().padding(start = 2.dp), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-                Box(Modifier.fillMaxSize().background(fade(.01f to C.curtain, .28f to C.curtain.copy(alpha = .78f), .75f to C.curtain.copy(alpha = 0f))).background(Brush.verticalGradient(.2f to C.curtain.copy(alpha = 0f), .56f to C.curtain.copy(alpha = .72f), .98f to C.curtain)))
-            }
-        }
+        Behind(behind?.takeIf { !it.live }?.let { more[it.key] ?: it }?.let { it.background.ifEmpty { it.poster } }.orEmpty(), false)
         Column {
-            Column(Modifier.height(208.dp).padding(start = 32.dp, top = 26.dp, end = 330.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                hero?.let { more[it.key] ?: it }?.let { h -> NameArt(h, 78.dp, 30, Modifier.padding(bottom = 2.dp)); T(sub.ifEmpty { facts(h) }, size = 15, color = C.dust, lines = 1); T(h.about.raw, size = 14, color = C.linen.copy(alpha = .86f), lines = 3) }
-            }
+            Box(Modifier.height(208.dp).padding(start = 32.dp, top = 26.dp, end = 330.dp)) { Swap(hero?.let { (more[it.key] ?: it) to sub }, { it?.first?.key }) { x -> x?.let { (h, line) ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { NameArt(h, 78.dp, 30, Modifier.padding(bottom = 2.dp)); T(line.ifEmpty { facts(h) }, size = 15, color = C.dust, lines = 1); T(h.about.raw, size = 14, color = C.linen.copy(alpha = .86f), lines = 3) }
+            } } }
             // Rows come to rest with their name at the top, so the one above is never left half visible.
             Rested { LazyColumn(contentPadding = PaddingValues(bottom = 130.dp)) {
                 // A row with nothing in it takes no room, not even the space below it.
                 itemsIndexed(rows, key = { _, r -> r.key }) { ri, r -> Box(Modifier.layout { m, c -> val x = m.measure(c); layout(x.width, if (x.height == 0) 0 else x.height + 20.dp.roundToPx()) { x.place(0, 0) } }) {
                     val focus: (Title, String) -> Unit = { t, x -> hero = t; sub = x }
                     when (r.key) {
-                        "continue" -> Shelf(r.name, keys = goingKeys) { itemsIndexed(going, key = { _, e -> e.title.key }) { i, e ->
+                        "continue" -> Shelf(r.name, "continue", keys = goingKeys) { itemsIndexed(going, key = { _, e -> e.title.key }) { i, e ->
                             val label = goingLabel(e)
                             Poster(e.title, "continue/${e.title.key}", s, { if (s[P.continueOpens] == "sources" && e.title.type != "torrent") nav.go(resumeRoute(app, e)) else nav.open(e.title) }, onLong = { menu = e.title to r }, onFocus = { focus(e.title, label) }, first = ri == 0 && i == 0, wide = true, entry = e, caption = label)
                         } }
-                        "watchlist" -> Shelf(r.name, keys = wishKeys) { itemsIndexed(wish, key = { _, e -> e.title.key }) { i, e -> Poster(e.title, "wish/${e.title.key}", s, { nav.open(e.title) }, onLong = { menu = e.title to r }, onFocus = { focus(e.title, "") }, first = ri == 0 && i == 0, entry = e) } }
-                        "new" -> Shelf(r.name, keys = newsKeys) { itemsIndexed(news, key = { _, x -> x.first.key }) { i, (t, e) -> val label = "${e.code}  ${e.name.raw}"
+                        "watchlist" -> Shelf(r.name, "wish", keys = wishKeys) { itemsIndexed(wish, key = { _, e -> e.title.key }) { i, e -> Poster(e.title, "wish/${e.title.key}", s, { nav.open(e.title) }, onLong = { menu = e.title to r }, onFocus = { focus(e.title, "") }, first = ri == 0 && i == 0, entry = e) } }
+                        "new" -> Shelf(r.name, "new", keys = newsKeys) { itemsIndexed(news, key = { _, x -> x.first.key }) { i, (t, e) -> val label = e.said
                             Poster(t, "new/${t.key}", s, { nav.go(Route.Sources(t, e, e.id)) }, onLong = { menu = t to r }, onFocus = { focus(t, label) }, first = ri == 0 && i == 0, wide = true, entry = null, caption = label) } }
-                        "channels" -> Shelf(r.name, keys = chanKeys) { itemsIndexed(chans, key = { _, t -> t.key }) { i, t -> Poster(t, "chan/${t.key}", s, { app.live.line = chans; nav.open(t) }, onLong = { menu = t to r }, onFocus = { focus(t, "") }, first = ri == 0 && i == 0) } }
+                        "channels" -> Shelf(r.name, "chan", keys = chanKeys) { itemsIndexed(chans, key = { _, t -> t.key }) { i, t -> Poster(t, "chan/${t.key}", s, { app.live.line = chans; nav.open(t) }, onLong = { menu = t to r }, onFocus = { focus(t, "") }, first = ri == 0 && i == 0) } }
                         else -> CatalogShelf(app, nav, r, ri == 0, { nav.open(it) }, { menu = it to r }) { focus(it, "") }
                     }
                 } }
@@ -193,14 +198,23 @@ private var nameTall by mutableIntStateOf(0)
     CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides remember(rest) { RestAt(rest) }, content = content)
 }
 
+/** A row of posters. Their keys all begin with `at`. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable fun Shelf(name: String, edge: androidx.compose.ui.unit.Dp = 32.dp, keys: List<String> = emptyList(), items: LazyListScope.() -> Unit) = Column {
+@Composable fun Shelf(name: String, at: String, edge: androidx.compose.ui.unit.Dp = 32.dp, keys: List<String> = emptyList(), items: LazyListScope.() -> Unit) = Column {
     val state = rememberLazyListState(); if (keys.isNotEmpty()) Reach(keys, { i -> state.layoutInfo.run { visibleItemsInfo.any { it.index == i && it.offset >= viewportStartOffset && it.offset + it.size / 2 < viewportEndOffset } } }, { state.scrollToItem(it) })
     Heading(name, Modifier.padding(start = edge, bottom = 10.dp).onSizeChanged { nameTall = it.height })
     // The row starts just before its first poster, closer than the gap between posters, so none is ever cut at the edge. The chosen one has grown a little, which counts too.
     val near = 9.dp; val rest = with(androidx.compose.ui.platform.LocalDensity.current) { near.toPx() }; val right = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    // From the row above or below, the highlight goes straight up or down. A row that was out of sight is built anew just then, and Compose would pick any of its posters.
+    val memory = LocalFocus.current
+    fun lane() = state.layoutInfo.visibleItemsInfo.firstOrNull { memory.last == "$at/${it.key}" }?.offset
+    fun door(): androidx.compose.ui.focus.FocusRequester? { val x = memory.lane() ?: return null; return state.layoutInfo.run { visibleItemsInfo.filter { it.offset >= viewportStartOffset && it.offset + it.size / 2 < viewportEndOffset } }.minByOrNull { kotlin.math.abs(it.offset - x) }?.let { memory.doors["$at/${it.key}"] } }
+    // A row that's left while it still slides would stop halfway, with a sliver of a poster at its edge.
+    var inside by remember { mutableStateOf(false) }
+    LaunchedEffect(inside) { if (!inside) { snapshotFlow { state.isScrollInProgress }.first { !it }; val off = state.layoutInfo.visibleItemsInfo.minOfWithOrNull(compareBy { kotlin.math.abs(it) }) { it.offset } ?: 0; if (off != 0 && state.canScrollForward) state.animateScrollBy(off.toFloat(), Motion.of(260)) } }
+    val straight = Modifier.onFocusChanged { inside = it.hasFocus; if (it.hasFocus) memory.lane = ::lane }.focusProperties { onEnter = { if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Up || requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Down) runCatching { door()?.requestFocus() } } }.focusGroup()
     CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides remember(rest, right) { RestAt(rest, right) }) {
-        LazyRow(Modifier.padding(start = edge - near), state, contentPadding = PaddingValues(start = near, end = 48.dp, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = items)
+        LazyRow(Modifier.padding(start = edge - near).then(straight), state, contentPadding = PaddingValues(start = near, end = 48.dp, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = items)
     }
 }
 
@@ -208,16 +222,16 @@ private var nameTall by mutableIntStateOf(0)
     var list by remember { mutableStateOf(nav.rows[r.key]) }; var failed by remember { mutableStateOf(false) }; var again by remember { mutableIntStateOf(0) }
     LaunchedEffect(r.key, again) { failed = false; try { list = app.addons.page(r.catalog!!).also { nav.rows[r.key] = it } } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true } }
     if (list?.isEmpty() == true) return
-    Shelf(r.name) {
+    Shelf(r.name, r.key) {
         val l = list
         if (failed) item { Btn("${r.catalog!!.addon.name.opening} didn't answer. Try again", { again++ }, key = "retry${r.key}") }
-        else if (l == null) items(8) { Box((if (r.catalog?.type in liveTypes) Modifier.size(158.dp, 89.dp) else Modifier.size(112.dp, 168.dp)).background(C.fold, androidx.compose.foundation.shape.RoundedCornerShape(5.dp))) }
+        else if (l == null) items(8) { Box((if (r.catalog?.type in liveTypes) Modifier.size(158.dp, 89.dp) else Modifier.size(112.dp, 168.dp)).breathing().background(C.fold, androidx.compose.foundation.shape.RoundedCornerShape(5.dp))) }
         else itemsIndexed(l, key = { _, t -> t.key }) { i, t -> Poster(t, "${r.key}/${t.key}", app.settings, { if (t.live) app.live.line = l; open(t) }, onLong = { long(t) }, onFocus = { focus(t) }, first = first && i == 0, entry = app.library.entries[t.key]) }
     }
 }
 
 /** What Continue watching says under a title: where you are, or what comes next. */
-private fun goingLabel(e: Entry): String = if (e.resuming) e.lastLabel.ifEmpty { e.videos[e.lastVideo]?.let { if (it.dur > 100_000) "${clock(it.dur - it.pos)} left" else "Started" }.orEmpty() } else e.next?.let { if (it.out()) "${it.code}  ${it.name.raw}" else "${it.code} airs ${day(it.aired)}" }.orEmpty()
+private fun goingLabel(e: Entry): String = if (e.resuming) e.lastLabel.ifEmpty { e.videos[e.lastVideo]?.let { if (it.dur > 100_000) "${clock(it.dur - it.pos)} left" else "Started" }.orEmpty() } else e.next?.let { if (it.out() || it.loose) it.said else "${it.code} airs ${day(it.aired)}" }.orEmpty()
 
 /** All of one Home row, opened from the menu on a long press. */
 @Composable fun WholeScreen(app: App, nav: Nav, r: Route.Whole) {
@@ -238,7 +252,7 @@ private fun goingLabel(e: Entry): String = if (e.resuming) e.lastLabel.ifEmpty {
         T(row?.name.orEmpty(), Modifier.padding(32.dp, 36.dp, 32.dp, 10.dp), 26, FontWeight.Bold, lines = 1)
         TitleGrid(app, nav, list, "whole", true, P.posterSize, {
             if (cat == null) Notice("Nothing here now", "") else if (failed) Notice("That catalogue didn't load", "The add-on didn't answer. Try again in a moment.") { Btn("Try again", { again++ }, main = true, first = true) } else if (r.done) Notice("Nothing here now", "") else Loading()
-        }, wide = r.key == "continue" || r.key == "new" || s[P.backdrops], caption = { e -> when (r.key) { "continue" -> goingLabel(e); "new" -> news[e.title.key]?.second?.let { "${it.code}  ${it.name.raw}" }.orEmpty(); else -> "" } }, open = { e ->
+        }, wide = r.key == "continue" || r.key == "new" || s[P.backdrops], caption = { e -> when (r.key) { "continue" -> goingLabel(e); "new" -> news[e.title.key]?.second?.said.orEmpty(); else -> "" } }, open = { e ->
             val t = e.title; val ep = news[t.key]?.second
             when { r.key == "continue" && s[P.continueOpens] == "sources" && t.type != "torrent" -> nav.go(resumeRoute(app, e)); r.key == "new" && ep != null -> nav.go(Route.Sources(t, ep, ep.id)); else -> { if (t.live) app.live.line = list.map { it.title }; nav.open(t) } }
         }) { if (cat != null && !r.done && !failed && r.read == r.page) r.page++ }
@@ -331,7 +345,7 @@ private val searchHints = mapOf("" to "Films and shows", "movie" to "Films", "se
     var auto by rememberSaveable { mutableStateOf(false) }
     // The drop-down: open while you type, until you go somewhere else.
     var drop by rememberSaveable { mutableStateOf(false) }; var typing by remember { mutableStateOf(false) }; var choosing by remember { mutableStateOf(false) }; var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val field = remember { androidx.compose.ui.focus.FocusRequester() }; val below = remember { androidx.compose.ui.focus.FocusRequester() }; val doors = remember { List(Hints.MOST) { androidx.compose.ui.focus.FocusRequester() } }; val hints = nav.hints
+    val side = LocalMenu.current; val field = remember { androidx.compose.ui.focus.FocusRequester() }; val below = remember { androidx.compose.ui.focus.FocusRequester() }; val doors = remember { List(Hints.MOST) { androidx.compose.ui.focus.FocusRequester() } }; val hints = nav.hints
     LaunchedEffect(text, kind, drop) { val q = text.trim(); if (drop && nav.hinted != "$kind|$q") { if (q.length < 2) nav.hints = emptyList() else { delay(120); Hints.find(app, q, kind, nav.rows.values.flatten()) { if (!choosing) nav.hints = it }; nav.hinted = "$kind|$q" } } }
     var used by remember { mutableStateOf(false) }; LaunchedEffect(typing || choosing) { if (typing || choosing) used = true else if (used) { delay(200); drop = false } }
     val showing = drop && hints.isNotEmpty() && text.trim().length > 1
@@ -350,11 +364,11 @@ private val searchHints = mapOf("" to "Films and shows", "movie" to "Films", "se
         if (found.isNotEmpty() || anime.isNotEmpty()) app.settings.put("search.recent", (listOf(asked) + recent.filter { !asked.startsWith(it, true) && !it.equals(asked, true) }).take(8).joinToString("\n"))
     }
     Box(Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(32.dp, 28.dp, 48.dp, 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Field(text, { text = it; drop = true; land = false }, searchHints.getValue(kind), { asked = text.trim(); land = true }, Modifier.weight(1f).onSizeChanged { size = it }.onFocusChanged { typing = it.hasFocus }.focusRequester(field).focusProperties { down = if (showing) doors[0] else below }, first = asked.isEmpty()); if (canSpeak) Btn("Speak", ::listen, icon = "mic"); Btn(searchKinds.first { it.first == kind }.second, { pick = true }, key = "kind") }
+        Row(Modifier.padding(32.dp, 28.dp, 48.dp, 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Field(text, { text = it; drop = true; land = false }, searchHints.getValue(kind), { asked = text.trim(); land = true }, Modifier.weight(1f).onSizeChanged { size = it }.onFocusChanged { typing = it.hasFocus }.focusRequester(field).focusProperties { down = if (showing) doors[0] else below; if (Lang.rtl) right = side else left = side }, first = asked.isEmpty()); if (canSpeak) Btn("Speak", ::listen, icon = "mic"); Btn(searchKinds.first { it.first == kind }.second, { pick = true }, key = "kind") }
         val shown = found.filter { kind.isEmpty() || it.first.type == kind }; val chans = if (kind.isEmpty() || kind == "tv") stations else emptyList()
         Box(Modifier.focusRequester(below).focusGroup()) { when {
             anime.isNotEmpty() -> PosterGrid(posterDp.getValue(app.settings.poster(P.posterSearch)).dp) { itemsIndexed(anime, key = { _, t -> t.key }) { _, t -> Poster(t, "anime/${t.key}", app.settings, { nav.open(t) }, onLong = { menu = t }, wide = false, entry = app.library.entries[t.key], caption = t.year, size = app.settings.poster(P.posterSearch)) } }
-            shown.isNotEmpty() || chans.isNotEmpty() -> Rested { LazyColumn(contentPadding = PaddingValues(bottom = 210.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { if (chans.isNotEmpty()) item(key = "chans") { Shelf("Channels") { items(chans, key = { it.key }) { t -> Poster(t, "find/ch/${t.key}", app.settings, { app.live.line = chans; nav.open(t) }, onLong = { menu = t }) } } }; items(shown, key = { it.first.key }) { (c, l) -> Shelf(c.label) { items(l, key = { it.key }) { t -> Poster(t, "find/${c.key}/${t.key}", app.settings, { nav.open(t) }, onLong = { menu = t }, entry = app.library.entries[t.key], caption = t.year, size = app.settings.poster(P.posterSearch)) } } } } }
+            shown.isNotEmpty() || chans.isNotEmpty() -> Rested { LazyColumn(contentPadding = PaddingValues(bottom = 210.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { if (chans.isNotEmpty()) item(key = "chans") { Shelf("Channels", "find/ch") { items(chans, key = { it.key }) { t -> Poster(t, "find/ch/${t.key}", app.settings, { app.live.line = chans; nav.open(t) }, onLong = { menu = t }) } } }; items(shown, key = { it.first.key }) { (c, l) -> Shelf(c.label, "find/${c.key}") { items(l, key = { it.key }) { t -> Poster(t, "find/${c.key}/${t.key}", app.settings, { nav.open(t) }, onLong = { menu = t }, entry = app.library.entries[t.key], caption = t.year, size = app.settings.poster(P.posterSearch)) } } } } }
             busy -> Box(Modifier.padding(32.dp)) { Loading("Searching") }
             failed -> Notice("Anime search didn't answer", "Try again in a moment, or search everything instead.", Modifier.padding(32.dp))
             asked.isNotEmpty() -> Notice("No matches for “${asked.raw}”", if (kind.isEmpty()) "Check the spelling, or try fewer words." else "Check the spelling, or search everything.", Modifier.padding(32.dp))
@@ -396,9 +410,11 @@ private val searchHints = mapOf("" to "Films and shows", "movie" to "Films", "se
     // Worked out apart from the page. Done in the middle of it, the buttons were built anew with every month, and the highlight fell off them into the side menu.
     val ids = shows.map { it.id }.toSet()
     val days = remember(eps, ym, ids) { eps.orEmpty().filter { it.first.id in ids }.map { Instant.ofEpochMilli(it.second.aired).atZone(zone).toLocalDate() to it }.filter { YearMonth.from(it.first) == ym }.groupBy({ it.first }, { it.second }).toSortedMap() }
+    // Coming up from the list lands on this month, not on whichever button lies nearest.
+    val now = remember { androidx.compose.ui.focus.FocusRequester() }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(32.dp, 28.dp, 32.dp, 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            T((ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Lang.locale) + " " + ym.year).raw, Modifier.width(220.dp), 24, FontWeight.Bold); Btn("Earlier", { month-- }); Btn("This month", { month = 0 }, first = true); Btn("Later", { month++ })
+        Row(Modifier.padding(32.dp, 28.dp, 32.dp, 12.dp).focusProperties { onEnter = { if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Up) runCatching { now.requestFocus() } } }.focusGroup(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            T((ym.month.getDisplayName(TextStyle.FULL_STANDALONE, Lang.locale) + " " + ym.year).raw, Modifier.width(220.dp), 24, FontWeight.Bold); Btn("Earlier", { month-- }); Btn("This month", { month = 0 }, Modifier.focusRequester(now), first = true); Btn("Later", { month++ })
         }
         when {
             shows.isEmpty() -> Notice("No shows to follow yet", "Add a show to your watchlist or start watching one, and its new episodes appear here.", Modifier.padding(32.dp))
@@ -408,7 +424,7 @@ private val searchHints = mapOf("" to "Films and shows", "movie" to "Films", "se
                 for ((d, list) in days) items(list.size, key = { "$d/${list[it].first.id}/${list[it].second.id}" }) { i -> val (t, e) = list[i]
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.width(76.dp)) { if (i == 0) { T("${d.dayOfMonth}", size = 22, weight = FontWeight.Bold, color = if (d == LocalDate.now()) LocalAccent.current else C.linen); T(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Lang.locale).raw, size = 13, color = C.dust) } }
-                        Press("cal${t.id}${e.id}", { nav.open(t) }, Modifier.fillMaxWidth(), back = C.fold) { f -> Row(Modifier.padding(12.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { T(t.name.raw, weight = FontWeight.SemiBold, color = if (f) C.ink else C.linen, lines = 1); T("${e.code}  ${e.name}".raw, size = 14, color = if (f) C.ink else C.dust, lines = 1) }; if (app.library[t].videos[e.id]?.watched == true) Icon("check", if (f) C.ink else C.good) } }
+                        Press("cal${t.id}${e.id}", { nav.open(t) }, Modifier.fillMaxWidth(), back = C.fold) { f -> Row(Modifier.padding(12.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { T(t.name.raw, weight = FontWeight.SemiBold, color = if (f) C.ink else C.linen, lines = 1); T(e.label.raw, size = 14, color = if (f) C.ink else C.dust, lines = 1) }; if (app.library[t].videos[e.id]?.watched == true) Icon("check", if (f) C.ink else C.good) } }
                     }
                 }
             }

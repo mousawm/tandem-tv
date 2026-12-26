@@ -45,6 +45,11 @@ data class Catalog(val addon: Addon, val type: String, val id: String, val name:
     val label get() = when (type) { "movie" -> "$name movies"; "series" -> "$name shows"; "tv" -> "$name channels"; "list" -> name; else -> "$name ($type)" }
 }
 
+/** A list of add-ons that an add-on publishes. */
+data class AddonList(val addon: Addon, val type: String, val id: String, val name: String) { val key get() = "${addon.url}|$id"; val from get() = addon.name }
+/** An add-on that has to be set up on its own page before it's any use. */
+class NeedsSetup(val addon: Addon) : IOException("${addon.name.opening} needs setting up first")
+
 /** An account's own lists aren't add-ons: they can't be removed, and Home leaves them out until asked. */
 val Addon.virtual get() = url.endsWith(":")
 
@@ -53,7 +58,15 @@ data class Addon(val url: String, val manifest: JSONObject, val on: Boolean = tr
     val about: String = manifest.str("description")
     val version: String = manifest.str("version")
     val base: String = url.removeSuffix("/manifest.json")
-    val configurable = manifest.optJSONObject("behaviorHints")?.optBoolean("configurable") == true
+    private val hints = manifest.optJSONObject("behaviorHints")
+    val configurable = hints?.optBoolean("configurable") == true
+    /** It says itself that it does nothing until its own page has been filled in. */
+    val needsSetup = hints?.optBoolean("configurationRequired") == true
+    val adult = hints?.optBoolean("adult") == true
+    val setup get() = url.substringBefore("/manifest.json") + "/configure"
+    val host get() = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+    val logo get() = manifest.str("logo").takeIf { it.startsWith("http") }.orEmpty()
+    val resources: Set<String> by lazy { manifest.optJSONArray("resources").let { l -> if (l == null) emptySet() else (0 until l.length()).map { i -> (l.opt(i) as? JSONObject)?.str("name") ?: l.optString(i) }.toSet() } }
 
     val catalogs: List<Catalog> by lazy {
         manifest.optJSONArray("catalogs").objects().map { c ->
@@ -105,11 +118,13 @@ class Addons(private val file: File, private val net: Net) {
         return if (u.endsWith("manifest.json")) u else "$u/manifest.json"
     }
 
-    suspend fun install(raw: String): Addon {
+    /** `anyway` also takes one that hasn't been set up. */
+    suspend fun install(raw: String, anyway: Boolean = false): Addon {
         val url = clean(raw)
         val m = try { JSONObject(net.text(url, fresh = true)) } catch (e: org.json.JSONException) { throw IOException("That address isn't an add-on") }
         if (m.str("id").isEmpty() || !m.has("resources")) throw IOException("That address isn't an add-on")
         val a = Addon(url, m)
+        if (a.needsSetup && !anyway && list.none { it.url == url }) throw NeedsSetup(a)
         withContext(Dispatchers.Main) {
             val i = list.indexOfFirst { it.url == url }
             if (i < 0) list += a else list[i] = a.copy(on = list[i].on)
@@ -121,9 +136,18 @@ class Addons(private val file: File, private val net: Net) {
     fun remove(a: Addon) { list.removeAll { it.url == a.url }; save() }
     fun toggle(a: Addon) { val i = list.indexOfFirst { it.url == a.url }; if (i >= 0) list[i] = a.copy(on = !a.on); save() }
     fun move(a: Addon, by: Int) { val i = list.indexOfFirst { it.url == a.url }; val j = i + by; if (i >= 0 && j in list.indices) { list.add(j, list.removeAt(i)); save() } }
-    suspend fun update() { for (a in list.toList()) runCatching { install(a.url) }.onFailure { Log.add("Add-ons", "Couldn't update ${a.name}: ${it.message}") } }
+    suspend fun update() { for (a in list.toList()) runCatching { install(a.url, true) }.onFailure { Log.add("Add-ons", "Couldn't update ${a.name}: ${it.message}") } }
 
     private val active get() = list.filter { it.on }
+    /** The lists of add-ons there are to look through. Most come once for everything and again for each kind, so the widest is enough. */
+    fun lists(): List<AddonList> = active.flatMap { a -> a.manifest.optJSONArray("addonCatalogs").objects().map { AddonList(a, it.str("type"), it.str("id"), it.str("name").ifEmpty { a.name }) }.sortedBy { it.type != "all" }.distinctBy { it.id } }
+    suspend fun listed(l: AddonList): List<Addon> = net.text(url(l.addon, "addon_catalog", l.type, l.id), 40).let { t -> withContext(Dispatchers.Default) {
+        JSONObject(t).optJSONArray("addons").objects().mapNotNull { o -> o.optJSONObject("manifest")?.let { m -> o.str("transportUrl").takeIf { it.startsWith("http") && it.contains("manifest.json") }?.let { Addon(it, m) } } }.filter { !it.adult }.distinctBy { it.url }
+    } }
+    /** The same add-on as one from a list, which has another address once it has been set up. */
+    fun has(a: Addon): Addon? = list.firstOrNull { it.url == a.url } ?: list.firstOrNull { it.manifest.str("id") == a.manifest.str("id") }
+    /** Sources that came with a title's details, by kind and video, and the add-on they're from. */
+    private val inside = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<JSONObject>>>()
     /** Hides titles from whoever is watching, when their profile has an age limit. */
     @Volatile var sift: ((Title, Boolean) -> Boolean)? = null
     private val reached = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -191,19 +215,26 @@ class Addons(private val file: File, private val net: Net) {
         for (a in active.filter { it.offers("meta", type, id) }) {
             val o = runCatching { JSONObject(net.text(url(a, "meta", type, id), 15, fresh)).optJSONObject("meta") }.getOrNull() ?: continue
             if (o.str("name").isEmpty()) continue
+            o.optJSONArray("videos").objects().forEach { v -> v.optJSONArray("streams").objects().takeIf { it.isNotEmpty() }?.let { inside["$type/${v.str("id")}"] = a.url to it } }
             return Meta.of(o).also { metas[k] = System.currentTimeMillis() to it }
         }
         return metas[k]?.second
     }
 
-    /** Asks every add-on at once and reports sources as they arrive. Returns the add-ons that failed. */
-    suspend fun sources(type: String, video: String, seconds: Int, onFound: suspend (Addon, List<Source>) -> Unit): List<String> = coroutineScope {
+    /** Asks every add-on at once and reports sources as they arrive. Returns the add-ons that failed. `title` is whose video it is, as some titles bring their own. */
+    suspend fun sources(type: String, video: String, seconds: Int, title: String = "", onFound: suspend (Addon, List<Source>) -> Unit): List<String> = coroutineScope {
         val bad = java.util.Collections.synchronizedList(mutableListOf<String>())
+        fun read(l: List<JSONObject>, a: Addon, from: Int) = l.mapIndexed { n, s -> Parse.source(s, a.name, from + n) }.filter { it.url.isNotEmpty() || it.hash.isNotEmpty() || it.external.isNotEmpty() }
+        launch {
+            // Films and shows with an IMDb number are described by add-ons that only know about them.
+            if (title.isNotEmpty() && !title.startsWith("tt") && metas["$type/$title"] == null) meta(type, title)
+            inside["$type/$video"]?.let { (from, l) -> val i = active.indexOfFirst { it.url == from }; if (i >= 0) onFound(active[i], read(l, active[i], i * 10_000 + 5_000)) }
+        }
         active.withIndex().filter { it.value.offers("stream", type, video) }.map { (i, a) ->
             launch {
                 try {
                     val o = JSONObject(net.text(url(a, "stream", type, video), seconds))
-                    onFound(a, o.optJSONArray("streams").objects().mapIndexed { n, s -> Parse.source(s, a.name, i * 10_000 + n) }.filter { it.url.isNotEmpty() || it.hash.isNotEmpty() || it.external.isNotEmpty() })
+                    onFound(a, read(o.optJSONArray("streams").objects(), a, i * 10_000))
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { bad += a.name; Log.add("Sources", "${a.name}: ${e.message}"); onFound(a, emptyList()) }
             }
         }.joinAll()

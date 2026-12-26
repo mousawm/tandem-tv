@@ -35,7 +35,7 @@ object Skips {
         (if (opening.matches(n.trim())) "intro" else if (ending.matches(n.trim())) "outro" else if (before.matches(n.trim())) "recap" else null)?.let { Segment(it, t, to) }?.takeIf { it.to - it.from in 4_000..400_000 } }
 
     suspend fun find(app: App, r: PlayRequest, dur: Long): List<Segment> {
-        val ep = r.episode ?: return emptyList(); if (ep.season < 1) return emptyList()
+        val ep = r.episode ?: return emptyList(); if (ep.season < 1 || ep.loose) return emptyList()
         suspend fun ask(url: String) = runCatching { JSONObject(app.net.text(url, 12)) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
         val id = r.title.id
         if (id.startsWith("tt")) {

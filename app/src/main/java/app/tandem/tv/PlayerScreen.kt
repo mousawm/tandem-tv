@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
@@ -29,7 +30,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.*
@@ -58,7 +58,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
         val videos = w.files.filter { it.video }
         val f = when {
             s.fileIndex in w.files.indices && w.files[s.fileIndex].video -> s.fileIndex
-            r.episode != null && videos.size > 1 -> Parse.episodeFile(videos.map { it.index to it.path }, r.episode.season, r.episode.number)
+            r.episode != null && !r.episode.loose && videos.size > 1 -> Parse.episodeFile(videos.map { it.index to it.path }, r.episode.season, r.episode.number)
                 ?: videos.firstOrNull { s.filename.isNotEmpty() && it.name == s.filename }?.index ?: throw java.io.IOException("${r.episode.code} isn't in this torrent.")
             else -> videos.maxByOrNull { it.size }?.index
         } ?: throw java.io.IOException("There's no video in this torrent.")
@@ -138,7 +138,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
     /** Plays until something goes wrong, and says what. Never returns while all is well. */
     suspend fun run(o: Opened, setup: Decoding, useVlc: Boolean, hls: Boolean): Fault = coroutineScope {
         val p: Player = if (useVlc) VlcPlayer(context, s, source.headers) else Players.build(context, app, source.headers, setup, live, dials) { topCues = it }
-        val session = MediaSession.Builder(context, p).setId("tandem${System.nanoTime()}").build()
+        app.status.film(p)
         try {
             val saved = app.library[request.title].videos[request.video]
             var fraction = -1f; var begin = M.TIME_UNSET
@@ -155,6 +155,8 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
                         if (!began) { began = true; note = ""; touched = System.currentTimeMillis(); app.scrobble("start", request, percent()) }
                     }
                     if (state == Player.STATE_ENDED) ended = true
+                    // The remote's Stop key, or a smart home, stops the player itself. Nothing is left to show then.
+                    if (state == Player.STATE_IDLE && player === p && p.playerError == null && !done.isCompleted) launch(scope.coroutineContext) { onExit() }
                 }
                 override fun onIsPlayingChanged(on: Boolean) { playing = on; if (began && !on && !ended) save() }
                 override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { if (began) app.scrobble(if (on) "start" else "pause", request, percent()) }
@@ -165,7 +167,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
                     if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare() } else done.complete(Faults.of(e))
                 }
             })
-            p.setMediaItem(MediaItem.Builder().setUri(o.url).setMimeType(if (hls) MimeTypes.APPLICATION_M3U8 else null).setMediaMetadata(MediaMetadata.Builder().setTitle(request.title.name).setSubtitle(ep?.let { "${it.code} ${it.name}" }).setArtworkUri(android.net.Uri.parse(request.title.poster)).build()).build(), begin) // a seek made before this would be forgotten
+            p.setMediaItem(MediaItem.Builder().setUri(o.url).setMimeType(if (hls) MimeTypes.APPLICATION_M3U8 else null).setMediaMetadata(MediaMetadata.Builder().setTitle(request.title.name).setSubtitle(ep?.let { it.label }).setArtworkUri(android.net.Uri.parse(request.title.poster)).build()).build(), begin) // a seek made before this would be forgotten
             p.playWhenReady = true; p.prepare(); player = p
             launch { // clock, side subtitles, progress and the swarm display
                 var n = 0; val stall = Stall()
@@ -208,7 +210,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             coroutineContext.cancelChildren(); restart[0] = null
             save(true)
             if (began) app.scrobble("stop", request, percent())
-            player = null; session.release(); p.release()
+            player = null; app.status.film(null); p.release()
         }
     }
 
@@ -454,20 +456,20 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             } } } }
             !began -> Reading { Opening(request, source, swarm, note) }
             else -> {
-                if (buffering) Column(Modifier.align(Alignment.Center).background(Color(0xB0000000), RoundedCornerShape(8.dp)).padding(18.dp, 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    T("Buffering", size = 18, weight = FontWeight.SemiBold); swarm?.let { T(speedLine(it), size = 14, color = C.dust) }
+                if (buffering) Column(Modifier.align(Alignment.Center).rise(0.dp).background(Color(0xB0000000), RoundedCornerShape(8.dp)).padding(22.dp, 16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                    Spinner(28.dp); T("Buffering", size = 18, weight = FontWeight.SemiBold); swarm?.let { T(speedLine(it), size = 14, color = C.dust) }
                 }
-                if (controls || scrub != null) Controls(request, live, scrub ?: pos, dur, ahead, playing || buffering && player?.playWhenReady == true, onBar, onControls, swarm.takeIf { opened?.hash?.isNotEmpty() == true }, next != null, scrub != null, ::nudge, ::toggle, { goNext() }, picture, if (live) on else null, line.size > 1, { panel = it })
-                if (segment != null && !offer && s[P.skipIntro] == "button") Box(Modifier.align(Alignment.BottomEnd).padding(48.dp, if (controls || scrub != null) 170.dp else 40.dp)) { if (controls) Btn(segment.name, ::skip, key = "skip", icon = "next", main = true) else Row(Modifier.background(C.linen, RoundedCornerShape(6.dp)).padding(18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon("next", C.ink, 18.dp); T(segment.name, weight = FontWeight.Medium, color = C.ink) } }
-                if (slow && !offer) FocusScope { Row(Modifier.align(Alignment.BottomEnd).padding(48.dp, if (controls) 170.dp else 40.dp).background(C.fold, RoundedCornerShape(10.dp)).padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                androidx.compose.animation.AnimatedVisibility(controls || scrub != null, enter = androidx.compose.animation.fadeIn(Motion.of(260)), exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240))) { Box(Modifier.fillMaxSize()) { Controls(request, live, scrub ?: pos, dur, ahead, playing || buffering && player?.playWhenReady == true, onBar, onControls, swarm.takeIf { opened?.hash?.isNotEmpty() == true }, next != null, scrub != null, ::nudge, ::toggle, { goNext() }, picture, if (live) on else null, line.size > 1, { panel = it }) } }
+                if (segment != null && !offer && s[P.skipIntro] == "button") Box(Modifier.align(Alignment.BottomEnd).padding(48.dp, if (controls || scrub != null) 170.dp else 40.dp)) { if (controls) Btn(segment.name, ::skip, key = "skip", icon = "next", main = true) else Row(Modifier.rise().background(C.linen, RoundedCornerShape(6.dp)).padding(18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon("next", C.ink, 18.dp); T(segment.name, weight = FontWeight.Medium, color = C.ink) } }
+                if (slow && !offer) FocusScope { Row(Modifier.align(Alignment.BottomEnd).rise(24.dp, 420).padding(48.dp, if (controls) 170.dp else 40.dp).background(C.fold, RoundedCornerShape(10.dp)).padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     T("This source keeps stopping", Modifier.widthIn(max = 260.dp), weight = FontWeight.SemiBold); Btn("Try another", ::swapSlow, main = true, first = true); Btn("Keep it", { slow = false })
                 } }
-                if (sleepy) T("Stopping in a minute. Press any button to keep watching.", Modifier.align(Alignment.Center).background(C.fold, RoundedCornerShape(6.dp)).padding(20.dp, 14.dp), 18)
-                if (offer) FocusScope { Row(Modifier.align(Alignment.BottomEnd).padding(48.dp, if (controls) 170.dp else 40.dp).background(C.fold, RoundedCornerShape(10.dp)).padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.widthIn(max = 260.dp)) { T("Next episode", size = 14, color = C.dust); T(next!!.episode!!.let { "${it.code}  ${it.name}" }.raw, weight = FontWeight.SemiBold, lines = 2) }
+                if (sleepy) T("Stopping in a minute. Press any button to keep watching.", Modifier.align(Alignment.Center).rise().background(C.fold, RoundedCornerShape(6.dp)).padding(20.dp, 14.dp), 18)
+                if (offer) FocusScope { Row(Modifier.align(Alignment.BottomEnd).rise(24.dp, 420).padding(48.dp, if (controls) 170.dp else 40.dp).background(C.fold, RoundedCornerShape(10.dp)).padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.widthIn(max = 260.dp)) { T("Next episode", size = 14, color = C.dust); T(next!!.episode!!.label.raw, weight = FontWeight.SemiBold, lines = 2) }
                     Btn("Play now", { goNext() }, main = true, first = true); Btn("Hide", { nextHidden = true })
                 } }
-                if (note.isNotEmpty()) T(note, Modifier.align(Alignment.TopCenter).padding(30.dp).background(C.fold, RoundedCornerShape(6.dp)).padding(16.dp, 10.dp).spoken())
+                if (note.isNotEmpty()) T(note, Modifier.align(Alignment.TopCenter).rise((-14).dp).padding(30.dp).background(C.fold, RoundedCornerShape(6.dp)).padding(16.dp, 10.dp).spoken())
             }
         }
     }
@@ -573,10 +575,10 @@ fun speedLine(w: Swarm) = "${bytes(w.down.toLong())}/s from ${w.peers} ${if (w.p
 
 @Composable private fun Opening(r: PlayRequest, source: Source, w: Swarm?, note: String) = Box(Modifier.fillMaxSize().background(C.curtain)) {
     if (r.title.background.isNotEmpty()) coil3.compose.AsyncImage(r.title.background, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = .35f)
-    Column(Modifier.align(Alignment.BottomStart).padding(48.dp, 40.dp).widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.align(Alignment.BottomStart).rise(20.dp, 420).padding(48.dp, 40.dp).widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (note.isNotEmpty()) T(note, color = C.dust)
         T(if (r.title.live) ChannelName.tidy(r.title.name).raw else r.title.name.raw, size = 32, weight = FontWeight.Bold, lines = 2)
-        r.episode?.let { T("${it.code}  ${it.name}".raw, size = 18, lines = 1) }
+        r.episode?.let { T(it.label.raw, size = 18, lines = 1) }
         T(when { !source.torrent -> "Opening ${source.addon.raw}"; w == null -> "Starting the torrent engine"; !w.ready && w.known == 0 -> "Looking for people sharing this"; !w.ready -> "Found ${w.known} ${if (w.known == 1) "person" else "people"}, reading the torrent"; else -> "Filling the buffer, ${speedLine(w)}" }, color = C.dust)
     }
 }
@@ -605,16 +607,17 @@ fun speedLine(w: Swarm) = "${bytes(w.down.toLong())}/s from ${w.peers} ${if (w.p
 
 @Composable private fun BoxScope.Controls(r: PlayRequest, live: Boolean, pos: Long, dur: Long, ahead: Long, playing: Boolean, onBar: Boolean, focus: FocusRequester, w: Swarm?, hasNext: Boolean, scrubbing: Boolean, nudge: (Int, Int) -> Unit, toggle: () -> Unit, next: () -> Unit, picture: android.graphics.Bitmap?, on: Programme?, channels: Boolean, open: (String) -> Unit) {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x99000000), .3f to Color.Transparent, .55f to Color.Transparent, 1f to Color(0xE6000000))))
-    Column(Modifier.align(Alignment.TopStart).padding(48.dp, 28.dp)) { T(if (live) ChannelName.tidy(r.title.name).raw else r.title.name.raw, size = 24, weight = FontWeight.SemiBold, lines = 1); r.episode?.let { T("${it.code}  ${it.name}".raw, color = C.dust, lines = 1) }; on?.let { T("${it.name}   ${hour(it.start)} – ${hour(it.stop)}".raw, color = C.dust, lines = 1) } }
-    FocusScope { Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(48.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        var held by remember { mutableStateOf(false) }
+    Column(Modifier.align(Alignment.TopStart).rise((-18).dp, 380).padding(48.dp, 28.dp)) { T(if (live) ChannelName.tidy(r.title.name).raw else r.title.name.raw, size = 24, weight = FontWeight.SemiBold, lines = 1); r.episode?.let { T(it.label.raw, color = C.dust, lines = 1) }; on?.let { T("${it.name}   ${hour(it.start)} – ${hour(it.stop)}".raw, color = C.dust, lines = 1) } }
+    FocusScope { Column(Modifier.align(Alignment.BottomStart).rise(26.dp, 380).fillMaxWidth().padding(48.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Down from the bar goes to Pause, not to whichever button lies under its middle.
+        var held by remember { mutableStateOf(false) }; val pause = remember { FocusRequester() }
         if (picture != null && dur > 0) BoxWithConstraints(Modifier.fillMaxWidth()) { val h = 118.dp; val wide = h * (picture.width.toFloat() / picture.height).coerceIn(.5f, 2.6f)
             Image(picture.asImageBitmap(), null, Modifier.padding(start = (maxWidth * (pos.toFloat() / dur) - wide / 2).coerceIn(0.dp, maxWidth - wide)).size(wide, h).clip(RoundedCornerShape(6.dp)).border(2.dp, C.linen, RoundedCornerShape(6.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
         Box(Modifier.fillMaxWidth().onPreviewKeyEvent { e -> val n = e.nativeKeyEvent; if (!held || n.keyCode !in setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) false else { if (n.action == KeyEvent.ACTION_DOWN) nudge(if (n.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, n.repeatCount); true } }) {
-            Press("bar", toggle, Modifier.fillMaxWidth().then(if (onBar) Modifier.focusRequester(focus) else Modifier), first = onBar, back = Color.Transparent, backFocused = Color(0x33FFFFFF), label = "Position") { f -> SideEffect { held = f }; Reel(pos, dur, ahead, w?.held, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp)) }
+            Press("bar", toggle, Modifier.fillMaxWidth().focusProperties { down = pause }.then(if (onBar) Modifier.focusRequester(focus) else Modifier), first = onBar, back = Color.Transparent, backFocused = Color(0x33FFFFFF), label = "Position") { f -> SideEffect { held = f }; Reel(pos, dur, ahead, w?.held, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp)) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn(if (playing) "Pause" else "Play", toggle, if (onBar) Modifier else Modifier.focusRequester(focus), key = "pp", first = !onBar, icon = if (playing) "pause" else "play")
+            Btn(if (playing) "Pause" else "Play", toggle, Modifier.focusRequester(pause).then(if (onBar) Modifier else Modifier.focusRequester(focus)), key = "pp", first = !onBar, icon = if (playing) "pause" else "play")
             Btn("Subtitles", { open("subs") }, icon = "subs"); Btn("Audio", { open("audio") }); Btn("Options", { open("more") }, icon = "more")
             if (channels) Btn("Channels", { open("channels") }, icon = "live")
             if (hasNext) Btn("Next episode", next, icon = "next")

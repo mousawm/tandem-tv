@@ -47,7 +47,7 @@ object NewEpisodes {
         Lang.use(app, Settings(app.getSharedPreferences("settings_${p.id}", Context.MODE_PRIVATE))[P.language])
         val nm = app.getSystemService(NotificationManager::class.java)
         val b = if (Build.VERSION.SDK_INT >= 26) { nm.createNotificationChannel(NotificationChannel("episodes", tr("New episodes"), NotificationManager.IMPORTANCE_DEFAULT)); Notification.Builder(app, "episodes") } else @Suppress("DEPRECATION") Notification.Builder(app)
-        val lines = news.map { (t, e) -> "${t.name}  ${e.code}  ${e.name}" }
+        val lines = news.map { (t, e) -> "${t.name}  ${e.label}" }
         val open = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(news.singleOrNull()?.first?.let { "tandem://title/series/${Uri.encode(it.id)}" } ?: "tandem://home"))
         b.setSmallIcon(R.drawable.ic_mark).setContentTitle(tr(if (news.size == 1) "New episode" else "${news.size} new episodes")).setContentText(lines.joinToString(", ")).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(app, p.id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

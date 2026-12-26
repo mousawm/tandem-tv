@@ -260,7 +260,7 @@ class Live(private val app: Context, private val net: () -> Net, private val add
     /** Everything needed to play a channel, or null when nothing offers it. */
     suspend fun request(t: Title, settings: Settings): PlayRequest? {
         val s = if (t.id.startsWith("m3u:")) station(t.id)?.let { x -> listOf(Source(lists.first { l -> l.id == t.id.split(':')[1] }.name, x.title.name, x.title.name, x.url, "", -1, emptyList(), x.headers, emptyList(), "", "", 0, 0, -1, emptyList(), 0)) }.orEmpty()
-        else { val got = mutableListOf<Source>(); addons.sources(t.type, t.id, settings.int(P.addonTimeout)) { _, l -> got += l }; got.filter { it.external.isEmpty() }.sortedWith(compareByDescending<Source> { it.quality }.thenBy { it.order }).distinctBy { it.key } }
+        else { val got = mutableListOf<Source>(); addons.sources(t.type, t.id, settings.int(P.addonTimeout), t.id) { _, l -> got += l }; got.filter { it.external.isEmpty() }.sortedWith(compareByDescending<Source> { it.quality }.thenBy { it.order }).distinctBy { it.key } }
         return s.firstOrNull()?.let { PlayRequest(t, null, t.id, it, null, s.drop(1)) }
     }
 

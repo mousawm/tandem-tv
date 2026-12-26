@@ -23,10 +23,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.*
 
-@Composable fun Backdrop(t: Title) {
-    AsyncImage(t.background.ifEmpty { t.poster }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-    Box(Modifier.fillMaxSize().background(fade(0f to C.curtain.copy(alpha = .97f), .55f to C.curtain.copy(alpha = .82f), 1f to C.curtain.copy(alpha = .45f))).background(Brush.verticalGradient(.3f to C.curtain.copy(alpha = 0f), .85f to C.curtain)))
-}
+@Composable fun Backdrop(t: Title) = Behind(t.background.ifEmpty { t.poster }, true)
 
 /** Lets a row reach the edges of the screen from inside a page with margins. */
 private fun Modifier.bleed(by: androidx.compose.ui.unit.Dp) = layout { m, c -> val x = by.roundToPx(); val p = m.measure(c.copy(minWidth = 0, maxWidth = c.maxWidth + 2 * x)); layout(c.maxWidth, p.height) { p.place(-x, 0) } }
@@ -64,7 +61,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     val known = t.id.startsWith("tt")
     LaunchedEffect(m) { if (m != null) { if (known && app.trakt.browsable) runCatching { app.trakt.clips(t) }.getOrNull()?.let { l -> clips = Clip.order(l + clips) }; clips = nameClips(app.net, clips) } }
     LaunchedEffect(m) { if (m != null && alike.isEmpty() && t.type in setOf("movie", "series")) alike = (if (known && app.trakt.browsable) runCatching { app.trakt.related(t) }.getOrDefault(emptyList()) else emptyList()).ifEmpty { runCatching { app.addons.similar(m) }.getOrDefault(emptyList()) }.filter(app::mayShow) }
-    val current = if (m == null || m.episodes.isEmpty()) null else (if (e.resuming) m.episodes.firstOrNull { it.id == e.lastVideo } else nextEpisode(m, e.videos)) ?: m.episodes.first()
+    val plain = m?.episodes?.firstOrNull()?.loose == true; val current = if (m == null || m.episodes.isEmpty()) null else m.episodes.firstOrNull { it.id == r.video } ?: (if (e.resuming) m.episodes.firstOrNull { it.id == e.lastVideo } else nextEpisode(m, e.videos)) ?: m.episodes.first()
     if (season < 0 && current != null) season = current.season
     fun go(ep: Episode?) = nav.go(Route.Sources(t, ep, ep?.id ?: m?.defaultVideo?.ifEmpty { null } ?: t.id))
     Box(Modifier.fillMaxSize()) {
@@ -81,39 +78,39 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
                 if (looked && m == null) T("Details aren't available, but you can still look for sources.", size = 14, color = C.dust)
             } }
             item(key = "acts") { Across { LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { Btn(when { current != null && e.resuming -> "Resume ${current.code}"; current != null -> "Play ${current.code}"; e.resuming -> "Resume"; else -> "Play" }, { go(current) }, key = "play", icon = "play", main = true, first = true) }
+                item { Btn(when { current != null && e.resuming && current.id == e.lastVideo -> if (plain) "Resume" else "Resume ${current.code}"; current != null -> if (plain) "Play" else "Play ${current.code}"; e.resuming -> "Resume"; else -> "Play" }, { go(current) }, key = "play", icon = "play", main = true, first = true) }
                 item { Btn(if (e.watchlist) "In watchlist" else "Watchlist", { app.library.setWatchlist(t, !e.watchlist) }, key = "wish", icon = if (e.watchlist) "check" else "plus") }
-                if (m != null && m.episodes.size > 1) item { Btn("Random episode", { go(m.episodes.filter { it.season > 0 && it.out() }.randomOrNull()) }) }
+                if (m != null && m.episodes.size > 1) item { Btn(if (plain) "Random video" else "Random episode", { go(m.episodes.filter { it.season > 0 && it.out() }.randomOrNull()) }) }
                 if (clips.isNotEmpty() && kid?.trailers != false) item { Btn(if (clips.size == 1) "Trailer" else "Trailers", { if (clips.size > 1) nav.go(Route.Clips(t, clips)) else if (!nav.watch(context, clips[0])) bad = NO_YOUTUBE }, key = "clips") }
                 if (app.profiles.list.size > 1 && kid == null) item { Btn(app.profiles.list.filter { it.id in app.together }.joinToString(" and ") { it.name }.let { if (it.isEmpty()) "Watch together" else "With $it" }, { with = true }, key = "with") }
                 item { Btn("More", { more = true }, icon = "more") }
             } } }
             if (bad.isNotEmpty()) item { T(bad, color = C.bad) }
             if (m != null && m.episodes.isNotEmpty()) {
-                item(key = "seasons") { Across {
+                if (!plain) item(key = "seasons") { Across {
                     // Coming to the seasons from above or below lands on the one that's open.
                     val nums = m.episodes.map { it.season }.distinct(); val seat = remember { androidx.compose.ui.focus.FocusRequester() }
-                    LazyRow(Modifier.padding(top = 10.dp).focusProperties { onEnter = { runCatching { seat.requestFocus() } } }.focusGroup(), rememberLazyListState((nums.indexOf(season) - 2).coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(nums) { n -> Btn(if (n == 0) "Specials" else "Season $n", { season = n }, if (n == season) Modifier.focusRequester(seat) else Modifier, main = n == season, key = "s$n", onLong = {
+                    LazyRow(Modifier.animateItem(Motion.of(420), null, null).padding(top = 10.dp).focusProperties { onEnter = { runCatching { seat.requestFocus() } } }.focusGroup(), rememberLazyListState((nums.indexOf(season) - 2).coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(nums) { n -> Btn(if (n == 0) "Specials" else "Season $n", { season = n }, if (n == season) Modifier.focusRequester(seat) else Modifier, main = n == season, key = "s$n", onLong = {
                     val eps = m.episodes.filter { it.season == n && it.out() }; app.library.mark(t, eps, eps.any { e.videos[it.id]?.watched != true }, m) }) } } } }
-                item(key = "hint") { T("Hold OK on a season or episode to mark it watched.", size = 13, color = C.dust) }
+                item(key = "hint") { T(if (plain) "Hold OK on a video to mark it watched." else "Hold OK on a season or episode to mark it watched.", Modifier.animateItem(Motion.of(420), null, null), size = 13, color = C.dust) }
                 items(m.episodes.filter { it.season == season }, key = { it.id }) { ep ->
                     val p = e.videos[ep.id]
-                    Press("ep${ep.id}", { go(ep) }, Modifier.fillMaxWidth(), { menu = ep }, back = C.fold.copy(alpha = .85f)) { f ->
+                    Press("ep${ep.id}", { go(ep) }, Modifier.animateItem(Motion.of(420), null, null).fillMaxWidth(), { menu = ep }, back = C.fold.copy(alpha = .85f)) { f ->
                         Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(142.dp, 80.dp).clip(RoundedCornerShape(4.dp)).background(C.raised)) { if (t.background.isNotEmpty()) AsyncImage(t.background, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = .45f); if (ep.still.isNotEmpty()) AsyncImage(ep.still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop); if (p?.started == true) Box(Modifier.align(Alignment.BottomStart).height(4.dp).fillMaxWidth(p.part).background(LocalAccent.current)) }
-                            Column(Modifier.weight(1f)) { T("${ep.number}. ${ep.name}", weight = FontWeight.SemiBold, color = if (f) C.ink else C.linen, lines = 1); T(ep.about, size = 14, color = if (f) C.ink else C.dust, lines = 2); if (ep.aired > 0) T(if (ep.out()) "Aired ${day(ep.aired)}" else "Airs ${day(ep.aired)}", size = 13, color = if (f) C.ink else C.dust) }
+                            Column(Modifier.weight(1f)) { T(if (plain) ep.name.raw else "${ep.number}. ${ep.name}", weight = FontWeight.SemiBold, color = if (f) C.ink else C.linen, lines = 1); T(ep.about, size = 14, color = if (f) C.ink else C.dust, lines = 2); if (ep.aired > 0) T(if (ep.out()) "Aired ${day(ep.aired)}" else "Airs ${day(ep.aired)}", size = 13, color = if (f) C.ink else C.dust) }
                             if (p?.watched == true) Icon("check", if (f) C.ink else C.good)
                         }
                     }
                 }
             }
-            if (alike.isNotEmpty()) item(key = "alike") { Across { Box(Modifier.padding(top = 14.dp).bleed(48.dp)) { Shelf("More like this", 48.dp) { itemsIndexed(alike, key = { _, x -> x.key }) { _, x -> Poster(x, "alike/${x.key}", app.settings, { nav.open(x) }, onLong = { hold = x }, entry = app.library.entries[x.key], caption = x.year) } } } } }
+            if (alike.isNotEmpty()) item(key = "alike") { Across { Box(Modifier.animateItem(Motion.of(420), null, null).padding(top = 14.dp).bleed(48.dp)) { Shelf("More like this", "alike", 48.dp) { itemsIndexed(alike, key = { _, x -> x.key }) { _, x -> Poster(x, "alike/${x.key}", app.settings, { nav.open(x) }, onLong = { hold = x }, entry = app.library.entries[x.key], caption = x.year) } } } } }
         } }
     }
     hold?.let { TitleMenu(app, nav, it) { hold = null } }
     if (with) TogetherPick(app) { with = false }
     menu?.let { ep -> val w = e.videos[ep.id]?.watched == true; val all = m!!.episodes
-        Pick("${ep.code}  ${ep.name}", buildList {
+        Pick(if (plain) ep.name.raw else ep.label, buildList {
             add(Item(if (w) "Mark unwatched" else "Mark watched") { app.library.mark(t, listOf(ep), !w, m) })
             add(Item("Mark this and earlier watched") { app.library.mark(t, all.filter { it.season > 0 && it.out() && (it.season < ep.season || it.season == ep.season && it.number <= ep.number) }, true, m) })
             if (e.videos[ep.id]?.started == true) add(Item("Clear progress") { app.library.clearProgress(t, ep.id) })
@@ -128,7 +125,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     val total = app.addons.sourceAddons(r.title.type, r.video)
     var meta by remember { mutableStateOf(app.addons.cachedMeta(r.title.type, r.title.id)) }
     LaunchedEffect(Unit) { if (meta == null) meta = app.addons.meta(r.title.type, r.title.id) }
-    LaunchedEffect(again) { got.clear(); answered = 0; done = false; bad = app.addons.sources(r.title.type, r.video, s.int(P.addonTimeout)) { _, l -> withContext(Dispatchers.Main) { got += l; answered++ } }; done = true }
+    LaunchedEffect(again) { got.clear(); answered = 0; done = false; bad = app.addons.sources(r.title.type, r.video, s.int(P.addonTimeout), r.title.id) { _, l -> withContext(Dispatchers.Main) { got += l; answered++ } }; done = true }
     val minutes = minutesOf(meta?.runtime.orEmpty()); val played = app.library[r.title].sources; var hold by remember { mutableStateOf<Source?>(null) }
     val ranked = Rank.order(got, s, minutes, played)
     val shown = ranked.filter { only.isEmpty() || it.source.addon == only }
@@ -149,9 +146,9 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
         Row(Modifier.fillMaxSize().padding(start = 48.dp, top = 36.dp)) {
             Column(Modifier.width(270.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 T(r.title.name, size = 26, weight = FontWeight.Bold, lines = 3)
-                r.episode?.let { T("${it.code}  ${it.name}", lines = 2) }
-                T(when { total == 0 -> ""; !done -> "$good found, $answered of $total add-ons answered"; else -> "$good ${if (good == 1) "source" else "sources"}" + (ranked.size - good).let { if (it > 0) ", $it filtered" else "" } }, size = 14, color = C.dust)
-                if (bad.isNotEmpty()) T("No answer from ${bad.joinToString()}", size = 14, color = C.bad)
+                r.episode?.let { T(it.said, lines = 2) }
+                T(when { total == 0 && got.isEmpty() -> ""; !done -> "$good found, ${minOf(answered, total)} of $total add-ons answered"; else -> "$good ${if (good == 1) "source" else "sources"}" + (ranked.size - good).let { if (it > 0) ", $it filtered" else "" } }, size = 14, color = C.dust)
+                val silent = bad.distinct().filter { b -> got.none { it.addon == b } }; if (silent.isNotEmpty()) T("No answer from ${silent.joinToString()}", size = 14, color = C.bad)
                 Spacer(Modifier.height(8.dp))
                 if (got.map { it.addon }.distinct().size > 1) Btn(only.ifEmpty { "All add-ons" }, { pick = "addon" }, key = "addon")
                 Btn("Sort by ${s.label(P.sort1).lowercase()}", { pick = "sort" }, key = "sort"); if (done) Btn("Search again", { again++ })
@@ -159,7 +156,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
             }
             Spacer(Modifier.width(30.dp))
             when {
-                total == 0 -> Notice("No add-on has sources for this", "Tandem comes with free, public domain films only. To play something else, install an add-on that provides it: open Settings, then Add-ons.", Modifier.padding(top = 4.dp)) { Btn("Go back", { nav.back() }, first = true) }
+                total == 0 && done && got.isEmpty() -> Notice("No add-on has sources for this", "Tandem comes with free, public domain films only. To play something else, install an add-on that provides it: open Settings, then Add-ons.", Modifier.padding(top = 4.dp)) { Btn("Go back", { nav.back() }, first = true) }
                 shown.isEmpty() && !done -> Loading("Looking for sources")
                 shown.isEmpty() -> Notice("No sources found", if (got.isEmpty()) "None of your add-ons have this one right now." else "Every source was filtered out. Loosen the filters in Settings, Sources.", Modifier.padding(top = 4.dp)) { Btn("Go back", { nav.back() }, first = true) }
                 else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(end = 48.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { itemsIndexed(shown, key = { _, x -> x.source.addon + x.source.key + x.source.order }) { i, x -> SourceRow(x, "src${x.source.key}", s[P.badges], i == 0, minutes, r.title.name, x.source.key in played, { hold = x.source }) { play(x.source) } } }
@@ -176,14 +173,14 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     Press(key, onClick, Modifier.fillMaxWidth(), onLong, first = first, back = C.fold.copy(alpha = if (off) .5f else .9f)) { f ->
         val main = if (f) C.ink else if (off) C.dust else C.linen; val dim = if (f) C.ink else C.dust
         Row(Modifier.padding(14.dp, 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            T(when (a.quality) { 2160 -> "4K"; 0 -> "?"; else -> "${a.quality}p" }, Modifier.width(62.dp), 20, FontWeight.Bold, main, 1)
+            T(when (a.quality) { 2160 -> "4K"; 0 -> if (a.leads) "" else "?"; else -> "${a.quality}p" }, Modifier.width(62.dp), 20, FontWeight.Bold, main, 1)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 T(a.called(name), color = main, lines = 2, size = 15)
-                T(listOfNotNull(if (played) "Played before" else null, a.addon, if (badges && a.tags.isNotEmpty()) a.tags.joinToString(" ") else null, x.filtered?.let { "filtered: ${it.lowercase()}" }, if (a.external.isNotEmpty() && a.url.isEmpty()) "opens another app" else null).joinToString("   "), size = 13, color = dim, lines = 1)
+                T(listOfNotNull(if (played) "Played before" else null, a.addon, if (badges && a.tags.isNotEmpty()) a.tags.joinToString(" ") else null, x.filtered?.let { "filtered: ${it.lowercase()}" }, if (a.leads) (if (Link.of(a.external).let { it == null || it == Link.Other }) "opens another app" else "opens in Tandem") else null).joinToString("   "), size = 13, color = dim, lines = 1)
             }
             Column(horizontalAlignment = Alignment.End) {
                 if (a.size > 0) T(bytes(a.size) + if (minutes > 0) "  %.0f Mbps".format(a.size * 8.0 / minutes / 60 / 1e6) else "", size = 14, color = main, lines = 1)
-                if (a.seeders >= 0) T("${a.seeders} seeders", size = 13, color = if (f) C.ink else if (a.seeders < 5) C.bad else C.good, lines = 1) else if (!a.torrent) T("Direct", size = 13, color = dim)
+                if (a.seeders >= 0) T("${a.seeders} seeders", size = 13, color = if (f) C.ink else if (a.seeders < 5) C.bad else C.good, lines = 1) else if (!a.torrent && a.url.isNotEmpty()) T("Direct", size = 13, color = dim)
             }
         }
     }
@@ -235,7 +232,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
                 else {
                     val subs = if (r.title.type in setOf("tv", "past")) emptyList() else app.kodi.beside(5); val was = Choices.of(s, r.title); val mine = was?.str("subLang").orEmpty(); val on = when (was?.str("sub").orEmpty()) { "" -> s[P.subsOn]; "off" -> false; else -> true }
                     val chosen = if (on) (listOf(mine) + s[P.subLang] + s[P.subLang2]).filter { it.isNotEmpty() }.firstNotNullOfOrNull { l -> subs.firstOrNull { it.lang == l } } else null
-                    val name = listOfNotNull(r.title.name, r.episode?.let { "${it.code} ${it.name}".trim() }).joinToString("  "); used[0] = pkg; app.scrobble("start", r, 0f)
+                    val name = listOfNotNull(r.title.name, r.episode?.let { it.label.trim() }).joinToString("  "); used[0] = pkg; app.scrobble("start", r, 0f)
                     val file = if (chosen != null && pkg == "org.videolan.vlc") OtherApps.forVlc(app, chosen) else ""; listening[0]?.stop(); listening[0] = Listening(app, r, at)
                     launcher.launch(OtherApps.intent(context, pkg, OtherApps.Film(o.url, name, o.files.firstOrNull { it.index == o.file }?.name?.substringAfterLast('/') ?: r.source.filename.ifEmpty { name }, at, subs, chosen, r.source.headers, file)))
                 }
@@ -248,6 +245,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
         ask = r
         val e = app.library[r.title].videos[r.video]
         when {
+            r.source.leads && Link.of(r.source.external) != null -> { stage = ""; if (!nav.follow(app, Link.of(r.source.external)!!)) { error = "That link only works in Stremio itself."; stage = "error" } }
             r.source.url.isEmpty() && r.source.hash.isEmpty() -> runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(r.source.external))) }.onFailure { error = "Nothing on this TV can open that link."; stage = "error" }
             from < 1 && r.source.torrent && s[P.p2pAsk] -> stage = "p2p"
             e?.started == true && s[P.resume] == "ask" && from < 2 -> stage = "resume"
@@ -282,7 +280,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
         } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Couldn't open this torrent." }
     }
     DisposableEffect(Unit) { onDispose { val h = hash; if (h.isNotEmpty() && nav.playing == null) app.scope.launch { app.engine.drop(h) } } }
-    val x = w; val name = x?.name?.ifEmpty { null } ?: r.name.ifEmpty { "Torrent" }; val title = Title("torrent", "torrent:$hash", name)
+    val x = w; val name = x?.name?.takeIf { it.isNotEmpty() && !it.startsWith("infohash:") } ?: r.name.ifEmpty { "Torrent" }; val title = Title("torrent", "torrent:$hash", name)
     Column(Modifier.fillMaxSize().padding(48.dp, 36.dp, 48.dp, 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         T(name, size = 26, weight = FontWeight.Bold, lines = 2)
         when {

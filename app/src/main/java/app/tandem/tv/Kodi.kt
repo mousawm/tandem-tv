@@ -91,7 +91,7 @@ class KodiDoor(private val app: App) : NanoHTTPD(0) {
         val e = r.episode; val art = e?.still.orEmpty().ifEmpty { r.title.poster }
         return """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:boxee="http://boxee.tv/rss" xmlns:voddler="http://voddler.com/rss"><channel><title>Tandem</title><item>""" +
             "<title>${x(e?.name?.ifEmpty { e.code } ?: r.title.name)}</title><guid>${x(url)}</guid><description>${x(e?.about.orEmpty().ifEmpty { r.title.about })}</description>" +
-            (if (e != null) "<boxee:tv-show-title>${x(r.title.name)}</boxee:tv-show-title><boxee:season>${e.season}</boxee:season><boxee:episode>${e.number}</boxee:episode>" else Regex("""\d{4}""").find(r.title.year)?.let { "<voddler:year>${it.value}</voddler:year>" }.orEmpty()) +
+            (if (e != null && !e.loose) "<boxee:tv-show-title>${x(r.title.name)}</boxee:tv-show-title><boxee:season>${e.season}</boxee:season><boxee:episode>${e.number}</boxee:episode>" else Regex("""\d{4}""").find(r.title.year)?.let { "<voddler:year>${it.value}</voddler:year>" }.orEmpty()) +
             (if (art.isNotEmpty()) "<media:thumbnail url=\"${x(art)}\"/>" else "") + "<enclosure url=\"${x(url + headers(r.source.headers))}\" length=\"1\" type=\"${mimeOf(url)}\"/></item></channel></rss>"
     }
 
@@ -278,7 +278,7 @@ suspend fun playInKodi(app: App, context: Context, r: PlayRequest, o: Opened, at
 
 /** Opens the next episode's source while Kodi waits, trying a few before giving up. */
 private suspend fun nextInKodi(app: App, far: KodiFar, n: PlayRequest): Pair<PlayRequest, Opened>? {
-    val name = listOfNotNull(n.episode?.code, n.episode?.name?.ifEmpty { null }).joinToString("  ")
+    val name = n.episode?.label.orEmpty().trim()
     for (x in (listOf(n.source) + n.others.filter { it.external.isEmpty() }).take(3)) {
         far.say(tr("Next episode"), name, 9000)
         val r = n.copy(source = x, others = n.others - x)

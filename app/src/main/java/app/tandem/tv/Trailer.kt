@@ -44,7 +44,7 @@ function skip(s){if(p&&p.seekTo)p.seekTo(Math.max(0,p.getCurrentTime()+s),true)}
 /** Plays a trailer in YouTube's own player and goes back when it ends. One that isn't allowed to play in other apps opens in YouTube instead. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable fun TrailerScreen(clip: Clip, onExit: () -> Unit) {
-    val context = LocalContext.current; val s = (context.applicationContext as App).settings; val scope = rememberCoroutineScope(); val ask = remember { FocusRequester() }
+    val context = LocalContext.current; val app = context.applicationContext as App; val s = app.settings; val scope = rememberCoroutineScope(); val ask = remember { FocusRequester() }
     var ready by remember { mutableStateOf(false) }; var missing by remember { mutableStateOf(false) }; val over = remember { booleanArrayOf(false) }
     // Nothing may lie over YouTube's player, so its picture makes room for the buttons below it.
     var panel by remember { mutableStateOf("") }; var came by remember { mutableStateOf("subs") }; var touched by remember { mutableIntStateOf(0) }
@@ -63,7 +63,7 @@ function skip(s){if(p&&p.seekTo)p.seekTo(Math.max(0,p.getCurrentTime()+s),true)}
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { scope.launch { elsewhere() }; return true }
             }
             addJavascriptInterface(object {
-                @JavascriptInterface fun on(state: Int) { scope.launch { ready = true; if (state == 0) leave() } }
+                @JavascriptInterface fun on(state: Int) { scope.launch { ready = true; if (state == 0) leave() else if (state in 1..3 && !over[0]) app.status.trailer(clip.name, state != 2) } }
                 @JavascriptInterface fun subs(list: String, now: Int) { scope.launch { tracks = JSONArray(list).let { l -> List(l.length()) { i -> l.getJSONArray(i).let { it.getString(0) to it.getString(1) } } }; track = now } }
                 @JavascriptInterface fun bad(code: Int) { scope.launch { elsewhere() } }
             }, "T")
@@ -73,7 +73,7 @@ function skip(s){if(p&&p.seekTo)p.seekTo(Math.max(0,p.getCurrentTime()+s),true)}
     fun js(s: String) { web?.evaluateJavascript(s, null) }
     LaunchedEffect(Unit) { if (web == null) elsewhere() else { delay(15_000); if (!ready) elsewhere() } }
     LifecycleResumeEffect(web) { web?.onResume(); onPauseOrDispose { js("p&&p.pauseVideo&&p.pauseVideo()"); web?.onPause() } }
-    DisposableEffect(web) { onDispose { over[0] = true; web?.apply { stopLoading(); (parent as? ViewGroup)?.removeView(this); destroy() } } }
+    DisposableEffect(web) { onDispose { over[0] = true; app.status.trailer(); web?.apply { stopLoading(); (parent as? ViewGroup)?.removeView(this); destroy() } } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (missing) Box(Modifier.fillMaxSize().padding(48.dp), Alignment.CenterStart) { Notice("This trailer only plays in YouTube", NO_YOUTUBE) { Btn("Go back", onExit, main = true, first = true) } }
         else {
@@ -93,7 +93,7 @@ function skip(s){if(p&&p.seekTo)p.seekTo(Math.max(0,p.getCurrentTime()+s),true)}
                 }
             }) {
                 Box(Modifier.fillMaxWidth().weight(1f).focusRequester(ask).semantics { contentDescription = clip.name }.focusable()) { web?.let { w -> AndroidView({ w }, Modifier.fillMaxSize()) } }
-                if (panel.isNotEmpty()) key(panel) { FocusScope { LazyRow(Modifier.fillMaxWidth().background(C.curtain), contentPadding = PaddingValues(48.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (panel.isNotEmpty()) key(panel) { FocusScope { LazyRow(Modifier.fillMaxWidth().background(C.curtain).rise(10.dp), contentPadding = PaddingValues(48.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     fun choose(i: Int) { track = i; js("subs($i)"); s.put("trailer.subs", if (i < 0) "off" else tracks[i].first); panel = "bar" }
                     when (panel) {
                         "bar" -> {

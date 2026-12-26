@@ -34,7 +34,7 @@ fun link(s: Source): String = when {
     var sub by remember { mutableStateOf("") }; val context = LocalContext.current; val playable = x.torrent || x.url.isNotEmpty()
     fun via(how: String) { onClose(); play(request.copy(via = how, vlc = if (how == "in" || how == "vlc") how == "vlc" else null)) }
     Step(if (sub.isEmpty()) null else ({ sub = "" })) { when (sub) {
-        "" -> Pick(x.called(listOfNotNull(request.title.name, request.episode?.code).joinToString("  ")).raw, buildList {
+        "" -> Pick(x.called(listOfNotNull(request.title.name, request.episode?.let { if (it.loose) it.name else it.code }).joinToString("  ")).raw, buildList {
             add(Item("Play") { onClose(); play(request) })
             if (playable) {
                 add(Item("Play with", note = "ExoPlayer, VLC, Kodi or another app, just this once") { sub = "with" })
@@ -142,7 +142,7 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
             val place = if (d.kind == "kodi" && !url.contains(".m3u8") && !url.contains(".mpd")) app.kodi.open(r, o, url) else null
             f = if (d.kind == "kodi") KodiFar(app.net, d).also { it.feed = place?.feed.orEmpty() } else CastFar(d); note = "Opening on ${d.name}"
             val saved = app.library[r.title].videos[r.video]?.takeIf { it.started && it.dur != 100_000L }
-            f.load(place?.url ?: url, r.title.name, r.episode?.let { "${it.code}  ${it.name}" }.orEmpty(), r.title.poster, mimeOf(o.files.getOrNull(o.file)?.name ?: o.url), if (r.from == 0L || saved == null) 0 else saved.pos)
+            f.load(place?.url ?: url, r.title.name, r.episode?.label.orEmpty(), r.title.poster, mimeOf(o.files.getOrNull(o.file)?.name ?: o.url), if (r.from == 0L || saved == null) 0 else saved.pos)
             far = f; note = ""; var misses = 0; var n = 0; val tongues = (f as? KodiFar)?.let { Tongues(app, r, it) }; var still = 0; suspend fun languages() { try { tongues?.set() } catch (e: IOException) { Log.add("Kodi", "Languages: ${e.message}") } }
             while (true) {
                 delay(1000)
@@ -177,7 +177,7 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
     Box(Modifier.fillMaxSize()) {
         Backdrop(r.title)
         Column(Modifier.align(Alignment.CenterStart).padding(48.dp).widthIn(max = 700.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            T(r.title.name, size = 36, weight = FontWeight.Bold, lines = 2); r.episode?.let { T("${it.code}  ${it.name}", size = 18) }
+            T(r.title.name, size = 36, weight = FontWeight.Bold, lines = 2); r.episode?.let { T(it.said, size = 18) }
             if (error.isNotEmpty()) { T(error, Modifier.padding(vertical = 8.dp), color = C.bad); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Choose another source", onExit, main = true, first = true); Btn("Try again", { again++ }) } }
             else {
                 T(note.ifEmpty { if (st.waiting) "Buffering on ${d.name}" else if (st.playing) "Playing on ${d.name}" else "Paused on ${d.name}" }, Modifier.spoken(), color = C.dust)

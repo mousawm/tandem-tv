@@ -1,7 +1,7 @@
 package app.tandem.tv
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,7 +15,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -46,6 +48,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The colours that change with the theme. */
 class Theme(val curtain: Color, val fold: Color, val raised: Color, val linen: Color, val dust: Color)
@@ -69,7 +72,10 @@ object C {
 val LocalAccent = compositionLocalOf { C.accents.getValue("bulb") }
 
 /** Remembers which control had focus on a screen, so Back lands where you left. */
-@Stable class FocusMemory { var last: String? = null; var claimed = false; var born = 0L; var tick by mutableIntStateOf(0) }
+@Stable class FocusMemory { var last: String? = null; var claimed = false; var born = 0L; var tick by mutableIntStateOf(0); 
+    /** How far along its row the highlighted thing lies, and everything on the page by its key, so a row can hand the highlight to one of its own. */
+    var lane: () -> Int? = { null }; val doors = mutableMapOf<String, FocusRequester>()
+}
 /** When a direction key was last pressed, to tell a person moving focus from Compose placing it. */
 object Keys { @Volatile var moved = 0L }
 val LocalFocus = compositionLocalOf { FocusMemory() }
@@ -126,11 +132,11 @@ private class SafePin(private val list: PinnableContainer) : PinnableContainer {
 
 /** A held OK button keeps sending presses, also to a menu that opened meanwhile. Only a press that began on a button counts for it. */
 private class OwnPress {
-    private var began = false
+    private var began = false; var press: (Boolean) -> Unit = {}
     fun other(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
         val n = e.nativeKeyEvent; if (n.keyCode !in setOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_SPACE)) return false
-        if (n.action == android.view.KeyEvent.ACTION_DOWN) { if (n.repeatCount == 0) began = true; return !began }
-        return !began.also { began = false }
+        if (n.action == android.view.KeyEvent.ACTION_DOWN) { if (n.repeatCount == 0) { began = true; press(true) }; return !began }
+        press(false); return !began.also { began = false }
     }
 }
 
@@ -142,9 +148,15 @@ private class OwnPress {
 ) {
     val memory = LocalFocus.current
     val ask = remember { FocusRequester() }
+    DisposableEffect(memory, key) { memory.doors[key] = ask; onDispose { if (memory.doors[key] === ask) memory.doors -= key } }
     var focused by remember { mutableStateOf(false) }
-    val scale = animateFloatAsState(if (focused) grow else 1f, label = "grow"); val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val shape = RoundedCornerShape(round)
+    val shape = RoundedCornerShape(round); val scope = rememberCoroutineScope(); val window = androidx.compose.ui.platform.LocalWindowInfo.current; val accent = LocalAccent.current
+    // `lit` is how far the highlight has come, `push` how far the button is pressed in. Both are only looked at when drawing.
+    // The words change colour at once, so a filled button starts halfway: they can be read all along.
+    val lit = remember { Animatable(0f) }; val push = remember { Animatable(0f) }
+    val held = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    // A menu that opens over it takes the release of the button, so losing the window lets go of it too.
+    fun press(on: Boolean) { held[0]?.cancel(); held[0] = scope.launch { if (on) { push.animateTo(1f, Motion.of(140)); snapshotFlow { window.isWindowFocused }.first { !it } }; push.animateTo(0f, Motion.of(220)) } }
     // A button that's built anew before it got the highlight leaves it to its successor.
     val waiting = remember { booleanArrayOf(false) }; DisposableEffect(memory) { onDispose { if (waiting[0]) memory.claimed = false } }
     LaunchedEffect(memory.tick, key) {
@@ -152,15 +164,20 @@ private class OwnPress {
             memory.claimed = true; waiting[0] = true; withFrameNanos { }; waiting[0] = false; runCatching { ask.requestFocus() }
         }
     }
+    val own = remember { OwnPress() }; own.press = ::press
     val list = LocalPinnableContainer.current; val safe = remember(list) { list?.let { SafePin(it) } }
     CompositionLocalProvider(LocalPinnableContainer provides safe) { Box(
         // What grows is only the picture. Lists measure the part that keeps its size, or they would keep moving to make room for it.
-        modifier.focusRequester(ask).onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; if (focused) { if (Keys.moved > memory.born) memory.claimed = true; if (memory.claimed) memory.last = key; onFocus() } } }
+        modifier.focusRequester(ask).onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; val on = focused; scope.launch { if (!on) { held[0]?.cancel(); push.snapTo(0f) }; if (!ring) lit.snapTo(if (on) maxOf(.5f, lit.value) else minOf(.4f, lit.value)); lit.animateTo(if (on) 1f else 0f, Motion.of(if (ring) 260 else if (on) 140 else 110)) }; if (focused) { if (Keys.moved > memory.born) memory.claimed = true; if (memory.claimed) memory.last = key; onFocus() } } }
             .then(tr(label.orEmpty()).let { l -> Modifier.semantics { role = Role.Button; if (l.isNotEmpty()) contentDescription = l; if (on != null) selected = on } })
-            .onPreviewKeyEvent(remember { OwnPress() }::other)
-            .combinedClickable(touch, null, onLongClick = onLong, onClick = onClick)
-            .then(if (grow == 1f) Modifier else Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
-            .clip(shape).background(if (focused && !ring) backFocused else back).then(if (ring && focused) Modifier.border(3.dp, LocalAccent.current, shape) else Modifier).indication(touch, LocalIndication.current),
+            .onPreviewKeyEvent(own::other)
+            .combinedClickable(null, null, onLongClick = onLong, onClick = onClick)
+            .graphicsLayer { val s = 1 + (grow - 1) * lit.value - push.value * (7.dp.toPx() / size.width.coerceAtLeast(1f)).coerceAtMost(.08f); scaleX = s; scaleY = s }
+            .clip(shape).drawWithContent {
+                drawRect(back); if (!ring) drawRect(backFocused, alpha = lit.value)
+                drawContent()
+                if (ring && lit.value > 0) { val w = 3.dp.toPx(); drawRoundRect(accent, androidx.compose.ui.geometry.Offset(w / 2, w / 2), androidx.compose.ui.geometry.Size(size.width - w, size.height - w), androidx.compose.ui.geometry.CornerRadius(round.toPx() - w / 2), androidx.compose.ui.graphics.drawscope.Stroke(w), lit.value) }
+            },
     ) { content(focused) } }
 }
 
@@ -208,12 +225,12 @@ fun Settings.poster(page: Choice) = get(page).ifEmpty { get(P.posterSize) }
     val width = if (wide) h * 0.78f * 16 / 9 else h / 1.5f
     val height = if (wide) h * 0.78f else h
     Column(modifier.width(width)) {
-        Press(key, onClick, Modifier.size(width, height), onLong, first, round = 5.dp, grow = 1.07f, back = C.fold, ring = true, label = listOf(t.name.raw, caption, entry?.videos?.get(entry.lastVideo)?.let { if (it.watched && entry.title.type != "series") tr("Watched") else "" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(", "), onFocus = onFocus) {
+        Press(key, onClick, Modifier.size(width, height), onLong, first, round = 5.dp, grow = 1.07f, back = C.fold, ring = true, label = listOf(t.name.raw, caption, entry?.videos?.get(entry.lastVideo)?.let { if (it.watched && entry.next == null && entry.title.type != "series") tr("Watched") else "" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(", "), onFocus = onFocus) {
             T(t.name.raw, Modifier.align(Alignment.Center).padding(8.dp), 14, color = C.dust, lines = 4, center = true)
             val art = if (wide) t.background.ifEmpty { t.poster } else t.poster.ifEmpty { t.background }
             if (art.isNotEmpty()) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             val p = entry?.videos?.get(entry.lastVideo)
-            if (entry != null && entry.title.type != "series" && p?.watched == true) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).background(LocalAccent.current, RoundedCornerShape(3.dp)).padding(2.dp)) { Icon("check", C.ink, 14.dp) }
+            if (entry != null && entry.title.type != "series" && entry.next == null && p?.watched == true) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).background(LocalAccent.current, RoundedCornerShape(3.dp)).padding(2.dp)) { Icon("check", C.ink, 14.dp) }
             if ((androidx.compose.ui.platform.LocalContext.current.applicationContext as? App)?.see(t) == See.ASK) Box(Modifier.fillMaxSize().background(Color(0x99000000)), Alignment.Center) { Icon("lock", C.linen, 30.dp) }
             if (p?.started == true) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(Color(0xCC000000))) { Box(Modifier.fillMaxHeight().fillMaxWidth(p.part).background(LocalAccent.current)) }
         }
@@ -232,12 +249,6 @@ fun Settings.poster(page: Choice) = get(page).ifEmpty { get(P.posterSize) }
     CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides remember(rest) { RestAt(rest) }) {
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(min), modifier, state, PaddingValues(edge, top, 48.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
     }
-}
-
-/** A page comes in softly instead of flashing up. Only its light changes, nothing on it moves. */
-@Composable fun Arrive(content: @Composable BoxScope.() -> Unit) {
-    val light = remember { androidx.compose.animation.core.Animatable(0f) }; LaunchedEffect(Unit) { light.animateTo(1f, androidx.compose.animation.core.tween(180)) }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = light.value }, content = content)
 }
 
 /** How menus, settings and button rows move: not at all while the choice is well in view, and only as far as needed when it nears an edge. */
@@ -285,7 +296,7 @@ private object Trim : coil3.transform.Transformation() {
 @Composable fun Loading(text: String = "Loading") {
     var show by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(400); show = true }
-    if (show) T(text, Modifier.padding(4.dp).spoken(), color = C.dust)
+    if (show) Row(Modifier.rise(0.dp).padding(4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Spinner(); T(text, Modifier.spoken(), color = C.dust) }
 }
 
 /** Lays its content out the way the chosen language is read, also inside the player. */
@@ -310,11 +321,13 @@ private object Trail {
 @Composable fun leaving(onClose: () -> Unit): () -> Unit = LocalStep.current?.let { s -> { Trail.stepBack(); s() } } ?: onClose
 
 /** `name` is what a screen reader says when it opens. */
-@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", high: Boolean = false, content: @Composable ColumnScope.() -> Unit) { val leave = leaving(onClose); Dialog(leave, DialogProperties(usePlatformDefaultWidth = false)) {
+@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", high: Boolean = false, content: @Composable ColumnScope.() -> Unit) { val leave = leaving(onClose); val veil = LocalVeil.current; DisposableEffect(veil) { veil.menus++; onDispose { veil.menus-- } }; Dialog(leave, DialogProperties(usePlatformDefaultWidth = false)) {
+    val frame = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window; SideEffect { frame?.setDimAmount(0f) }
     // Up high, so the TV keyboard doesn't cover what it writes.
     if (high) { val w = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window; val y = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }; SideEffect { w?.setGravity(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL); w?.attributes = w?.attributes?.also { it.y = y } } }
     BackHandler(onBack = leave)
-    Step(null) { Reading { FocusScope { Column(Modifier.width(width).heightIn(max = 470.dp).clip(RoundedCornerShape(10.dp)).background(C.fold).then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).padding(24.dp), content = content) } } }
+    val come = remember { Animatable(0f) }; LaunchedEffect(Unit) { come.animateTo(1f, Motion.of(280)) }
+    Step(null) { Reading { FocusScope { Column(Modifier.graphicsLayer { alpha = come.value; val s = .94f + .06f * come.value; scaleX = s; scaleY = s }.width(width).heightIn(max = 470.dp).clip(RoundedCornerShape(10.dp)).background(C.fold).then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).padding(24.dp), content = content) } } }
 } }
 
 class Item(val label: String, val chosen: Boolean = false, val note: String = "", val act: () -> Unit)
@@ -343,12 +356,19 @@ class Item(val label: String, val chosen: Boolean = false, val note: String = ""
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(yes, { onClose(); act() }, main = true, first = true); Btn(no, cancel) }
 } }
 
+/** The way back to the side menu, for something with other choices lying lower on that side. */
+val LocalMenu = staticCompositionLocalOf { FocusRequester.Default }
 @Composable fun Field(value: String, onChange: (String) -> Unit, hint: String, onDone: () -> Unit, modifier: Modifier = Modifier, secret: Boolean = false, digits: Boolean = false, first: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     val ask = remember { FocusRequester() }
-    val memory = LocalFocus.current
+    val memory = LocalFocus.current; val mover = androidx.compose.ui.platform.LocalFocusManager.current
     if (first) LaunchedEffect(Unit) { if (!memory.claimed && memory.last == null) { memory.claimed = true; delay(150); runCatching { ask.requestFocus() } } }
     BasicTextField(value, onChange, modifier.fillMaxWidth().focusRequester(ask).onFocusChanged { focused = it.isFocused; if (it.isFocused) memory.claimed = true }.semantics { contentDescription = tr(hint) }
+        // Compose only lets arrows leave a text field on a remote it knows as one. Phone apps and some remotes count as a keyboard.
+        .onPreviewKeyEvent { e -> val n = e.nativeKeyEvent; n.action == android.view.KeyEvent.ACTION_DOWN && when (n.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> mover.moveFocus(FocusDirection.Up); android.view.KeyEvent.KEYCODE_DPAD_DOWN -> mover.moveFocus(FocusDirection.Down)
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> value.isEmpty() && mover.moveFocus(FocusDirection.Left); android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> value.isEmpty() && mover.moveFocus(FocusDirection.Right); else -> false
+        } }
         .border(2.dp, if (focused) LocalAccent.current else C.raised, RoundedCornerShape(6.dp)).background(C.curtain, RoundedCornerShape(6.dp)).padding(14.dp, 12.dp),
         textStyle = TextStyle(C.linen, 18.sp), singleLine = true, cursorBrush = SolidColor(LocalAccent.current),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,

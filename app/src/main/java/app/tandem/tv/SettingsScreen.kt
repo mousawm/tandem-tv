@@ -13,27 +13,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
-@Composable fun SettingsTab(app: App) {
+@Composable fun SettingsTab(app: App, nav: Nav) {
     var group by rememberSaveable { mutableStateOf("Add-ons") }
     val names = listOf("Add-ons", "Live TV", "Accounts", "Home rows") + P.groups.map { it.title } + listOf("Devices", "Profiles", "Phone and backup", "Network and system")
     // Going into a page starts at its top, and coming back lands on the page's own name in the list.
-    val here = remember { FocusRequester() }; val page = remember { FocusRequester() }; val top = remember(group) { androidx.compose.foundation.lazy.LazyListState() }; var inside by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope()
+    val here = remember { FocusRequester() }; val page = remember { FocusRequester() }; val top = remember(group) { androidx.compose.foundation.lazy.LazyListState() }; var inside by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope(); val head = remember(group) { FocusRequester() }
     val toward = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) Key.DirectionLeft else Key.DirectionRight
-    fun enter() { scope.launch { withFrameNanos { }; top.scrollToItem(0); withFrameNanos { }; runCatching { page.requestFocus() } } }
+    fun enter() { scope.launch { withFrameNanos { }; top.scrollToItem(0); withFrameNanos { }; if (!runCatching { head.requestFocus() }.getOrDefault(false)) runCatching { page.requestFocus() } } }
     androidx.activity.compose.BackHandler(inside) { runCatching { here.requestFocus() } }
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.focusProperties { onEnter = { runCatching { here.requestFocus() } } }.focusGroup().onPreviewKeyEvent { e -> (e.key == toward).also { if (it && e.type == KeyEventType.KeyDown) enter() } }) { LazyColumn(Modifier.width(236.dp).fillMaxHeight(), contentPadding = PaddingValues(24.dp, 28.dp, 8.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item { T("Settings", Modifier.padding(start = 12.dp, bottom = 12.dp), 24, FontWeight.Bold) }
             items(names) { n -> Press("g$n", { group = n; enter() }, Modifier.fillMaxWidth().then(if (n == group) Modifier.focusRequester(here) else Modifier), first = n == group, on = n == group, onFocus = { group = n }) { f -> T(n, Modifier.padding(12.dp, 8.dp), color = if (f) C.ink else if (n == group) LocalAccent.current else C.linen, weight = if (n == group) FontWeight.SemiBold else FontWeight.Normal, lines = 1) } }
         } }
-        CompositionLocalProvider(LocalTop provides top) { Box(Modifier.weight(1f).fillMaxHeight().onFocusChanged { inside = it.hasFocus }.focusRequester(page).focusGroup()) { key(group) { when (group) {
-            "Add-ons" -> AddonsPage(app); "Live TV" -> ChannelsPage(app); "Accounts" -> AccountsPage(app); "Home rows" -> RowsPage(app); "Devices" -> DevicesPage(app); "Profiles" -> ProfilesPage(app); "Phone and backup" -> PhonePage(app); "Network and system" -> SystemPage(app)
+        CompositionLocalProvider(LocalTop provides top, LocalHead provides head) { Box(Modifier.weight(1f).fillMaxHeight().onFocusChanged { inside = it.hasFocus }.focusRequester(page).focusGroup()) { key(group) { Box(Modifier.rise(10.dp)) { when (group) {
+            "Add-ons" -> AddonsPage(app, nav); "Live TV" -> ChannelsPage(app); "Accounts" -> AccountsPage(app); "Home rows" -> RowsPage(app); "Devices" -> DevicesPage(app); "Profiles" -> ProfilesPage(app); "Phone and backup" -> PhonePage(app); "Network and system" -> SystemPage(app)
             // Looked up here, not inside the list: a list may refresh once more after `group` has moved on to a page that isn't in P.groups.
             else -> { val prefs = P.groups.firstOrNull { it.title == group }?.prefs.orEmpty(); PageList { items(prefs, key = { it.key }) { p -> PrefRow(app, p); when (p) { P.player -> if (app.settings[P.player] == "out") OtherApp(app, "out.app", "Other player", "The app films open in."); P.livePlayer -> if (app.settings[P.livePlayer] == "out") OtherApp(app, "out.live", "Other player for live TV", "The app channels open in."); P.kodiBack -> KodiExtras(app); else -> {} } } } }
-        } } } }
+        } } } } }
     }
 }
 
+/** For the first of a page's buttons, where going in should land. The nearest one isn't the first when a language is written from the right. */
+val LocalHead = compositionLocalOf<FocusRequester?> { null }
+@Composable fun Modifier.head() = LocalHead.current?.let { focusRequester(it) } ?: this
 private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyListState?> { null }
 @Composable private fun PageList(content: LazyListScope.() -> Unit) = LazyColumn(state = LocalTop.current ?: rememberLazyListState(), contentPadding = PaddingValues(16.dp, 28.dp, 48.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 
@@ -82,11 +85,13 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
     if (open) Pick("Which Kodi", kodis.map { a -> Item(a.name.raw, a.pkg == now) { app.settings.put("kodi.app", a.pkg); app.settings.put("kodi.here", ""); now = a.pkg } }, { open = false })
 }
 
-@Composable private fun AddonsPage(app: App) {
-    var sel by remember { mutableStateOf<Addon?>(null) }; var add by remember { mutableStateOf(false) }; var note by remember { mutableStateOf("") }; var remove by remember { mutableStateOf<Addon?>(null) }; val scope = rememberCoroutineScope()
+@Composable private fun AddonsPage(app: App, nav: Nav) {
+    var sel by remember { mutableStateOf<Addon?>(null) }; var add by remember { mutableStateOf(false) }; var note by remember { mutableStateOf("") }; var remove by remember { mutableStateOf<Addon?>(null) }; var setup by remember { mutableStateOf<Addon?>(null) }; val scope = rememberCoroutineScope()
+    val install = installer(app) { a, e -> note = if (a != null) "Installed ${a.name.raw}" else if (e.isEmpty()) "" else "Couldn't install it. $e" }
+    Follow(listOf("Add by address") + app.addons.list.map { "a${it.url}" })
     PageList {
         item { T("Add-ons supply catalogues, details, sources and subtitles. Any Stremio add-on address works. Add-ons are made by other people, so only install ones you trust.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
-        item { Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Add by address", { add = true }, icon = "plus"); Btn("Update all", { scope.launch { note = "Updating"; app.addons.update(); note = "Add-ons are up to date" } }) } }
+        item { Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Add by address", { add = true }, Modifier.head(), icon = "plus"); if (app.addons.lists().isNotEmpty()) Btn("Find add-ons", { nav.go(Route.Finder()) }); Btn("Update all", { scope.launch { note = "Updating"; app.addons.update(); note = "Add-ons are up to date" } }) } }
         if (note.isNotEmpty()) item { T(note, Modifier.spoken(), color = C.dust) }
         items(app.addons.list, key = { it.url }) { a -> Line("a${a.url}", a.name, a.about, if (a.on) "" else "Off") { sel = a } }
         item { T("To paste an address from your phone, go to Phone and backup.", Modifier.padding(top = 8.dp), 14, color = C.dust) }
@@ -94,15 +99,18 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
     sel?.let { a -> val i = app.addons.list.indexOfFirst { it.url == a.url }
         Pick(a.name, buildList {
             add(Item(if (a.on) "Turn off" else "Turn on") { app.addons.toggle(a) }); if (i > 0) add(Item("Move up", note = "Asked and listed earlier") { app.addons.move(a, -1) }); if (i < app.addons.list.lastIndex) add(Item("Move down") { app.addons.move(a, 1) })
+            if (a.configurable || a.needsSetup) add(Item("Set up", note = "Its own options, on your phone") { setup = a })
             add(Item("Remove") { remove = a })
         }, { sel = null }, "Version ${a.version}   ${runCatching { java.net.URI(a.url).host }.getOrDefault("")}") }
     remove?.let { a -> Step({ remove = null; sel = a }) { Confirm("Remove ${a.name}?", "You can install it again with its address.", "Remove add-on", { remove = null }) { app.addons.remove(a) } } }
-    if (add) Ask("Add-on address", "https://…/manifest.json", { add = false }, save = "Install add-on") { u -> if (u.isNotBlank()) scope.launch { note = "Installing"; note = try { "Installed ${app.addons.install(u).name}" } catch (e: CancellationException) { throw e } catch (e: Exception) { "Couldn't install it. ${e.message}" } } }
+    if (add) Ask("Add-on address", "https://…/manifest.json", { add = false }, save = "Install add-on") { u -> if (u.isNotBlank()) { note = "Installing"; install(u) } }
+    setup?.let { a -> Step({ setup = null; sel = a }) { SetupPanel(a, { setup = null }) } }
 }
 
 @Composable private fun ChannelsPage(app: App) {
     var add by remember { mutableStateOf(false) }; var guide by remember { mutableStateOf(false) }; var sel by remember { mutableStateOf<Any?>(null) }; var name by remember { mutableStateOf<ChannelList?>(null) }; var note by remember { mutableStateOf("") }; val scope = rememberCoroutineScope(); val live = app.live; var where by remember { mutableStateOf(false) }
     fun run(doing: String, f: suspend () -> String) { scope.launch { note = doing; note = try { f() } catch (e: CancellationException) { throw e } catch (e: Exception) { "That didn't work. ${e.message.orEmpty()}" } } }
+    Follow(listOf("Add channels") + live.lists.map { "cl${it.id}" } + live.guides.map { "cg$it" })
     PageList { livePage(app, note, { k, t, h, v, act -> Line(k, t, h, v, onClick = act) }, { add = true }, { guide = true }) { sel = it }
         item { Heading("Recordings", Modifier.padding(top = 18.dp, bottom = 6.dp)) }
         item { val d = remember(app.plans.drive) { app.plans.dir() }; Line("recTo", "Save recordings on", "They belong to Tandem: Android deletes them if Tandem is removed.", when (app.plans.drive) { "tv" -> "This TV"; "usb" -> "USB drive"; else -> "Drive with the most room" } + d?.let { "   ${bytes(it.free)}".raw }.orEmpty()) { where = true } } }
@@ -153,9 +161,10 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     var add by remember { mutableStateOf(false) }; var sel by remember { mutableStateOf<Device?>(null) }; var note by remember { mutableStateOf("") }; val scope = rememberCoroutineScope(); val found = remember { mutableStateMapOf<String, Device>() }
     DisposableEffect(Unit) { val f = Finder(app) { d -> app.onMain { found[d.key] = d } }; f.start(); onDispose { f.stop() } }
     val saved = Device.saved(app.settings); val near = found.values.filter { d -> saved.none { it.key == d.key } }.sortedBy { it.name }
+    Follow(listOf("Add by address") + (saved + near).map { "d${it.key}" })
     PageList {
         item { T("Play a film on a Chromecast, or on Kodi in another room. Hold OK on a source and choose Play on another device. Chromecasts found on your network appear by themselves; Kodi needs remote control via HTTP turned on in its settings.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
-        item { Btn("Add by address", { add = true }, icon = "plus") }
+        item { Btn("Add by address", { add = true }, Modifier.head(), icon = "plus") }
         if (note.isNotEmpty()) item { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) }
         items(saved, key = { it.key }) { d -> Line("d${d.key}", d.name, "${d.what}, ${d.host}", "Saved") { sel = d } }
         items(near, key = { it.key }) { d -> Line("d${d.key}", d.name, "${d.what}, ${d.host}", "Found nearby") { sel = d } }
@@ -190,7 +199,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     val spot = remember { FocusMemory() }
     if (child.isNotEmpty()) { FocusScope { KidPage(app, child) { spot.last = "u$child"; sel = list.firstOrNull { it.id == child }; act = if (sel == null) "" else "menu"; child = "" } }; return }
     val owner = app.profile?.id == list.first().id // the first profile looks after the others, so a forgotten lock can be undone
-    FocusScope(spot) { PageList {
+    FocusScope(spot) { Follow(list.map { "u${it.id}" }); PageList {
         item { T("Each profile has its own library, settings and accounts. Add-ons are shared.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
         items(list, key = { it.id }) { p -> Press("u${p.id}", { sel = p; act = if (p.locked && p.id != app.profile?.id && !owner) "ask menu" else "menu" }, Modifier.fillMaxWidth(), back = C.fold) { f -> Row(Modifier.padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) { Avatar(p, 34.dp); Column { T(p.name, color = if (f) C.ink else C.linen); T(listOfNotNull(if (p.id == app.profile?.id) "Watching now" else null, if (p.locked) "Locked" else null, if (p.age > 0) "Child, ${ageName(p).lowercase()}" else if (p.limited) "Limited" else null, if (p.kid.asks.isNotEmpty()) "Has a wish" else null).joinToString(", "), size = 13, color = if (f) C.ink else C.dust) } } } }
         if (list.size < 8) item { Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Add profile", { act = "add" }, icon = "plus"); Btn("Add a child", { act = "kid" }, icon = "plus") } }

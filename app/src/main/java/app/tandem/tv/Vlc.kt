@@ -178,7 +178,7 @@ class VlcPlayer(private val context: Context, private val s: Settings, private v
         picked(M.TRACK_TYPE_AUDIO)?.let { if (it != mp.audioTrack) mp.audioTrack = it }
         if (M.TRACK_TYPE_TEXT in params.disabledTrackTypes) mp.spuTrack = -1 else picked(M.TRACK_TYPE_TEXT)?.let { if (it != mp.spuTrack) mp.spuTrack = it }
     }
-    override fun handleStop(): ListenableFuture<*> { state = Player.STATE_IDLE; if (started) { started = false; ready = false; stopping = Thread { runCatching { mp.stop() } }.apply { start() } }; return done() }
+    override fun handleStop(): ListenableFuture<*> { state = Player.STATE_IDLE; if (started) { begin = if (length > 0) now() else 0; started = false; ready = false; stopping = Thread { runCatching { mp.stop() } }.apply { start() } }; return done() }
     override fun handleRelease(): ListenableFuture<*> {
         closed = true; main.removeCallbacks(tick); AudioManagerCompat.abandonAudioFocusRequest(audio, focus)
         mp.setEventListener(null); if (layout != null) mp.detachViews(); layout = null

@@ -29,7 +29,7 @@ import java.io.File
 
 sealed interface Route {
     data object Main : Route
-    data class Details(val title: Title) : Route
+    data class Details(val title: Title, /** The episode it was opened for, when a link named one. */ val video: String = "") : Route
     data class Tune(val title: Title, /** A programme that has already started, when not what's on now. */ val past: Programme? = null) : Route
     data class Sources(val title: Title, val episode: Episode?, val video: String) : Route
     class Files(val magnet: String, val data: ByteArray?, val name: String) : Route
@@ -37,6 +37,8 @@ sealed interface Route {
     class Remote(val request: PlayRequest) : Route
     data class Clips(val title: Title, val clips: List<Clip>) : Route
     data class Trailer(val clip: Clip) : Route
+    /** Add-ons to choose from. Keeps what was read and typed while a menu or another page is open. */
+    class Finder : Route { var at by mutableIntStateOf(0); var text by mutableStateOf(""); val got = mutableStateMapOf<String, List<Addon>>() }
     /** One of Home's rows over the whole screen. What has been read so far stays here while a title from it is open. */
     class Whole(val key: String) : Route { val list = mutableStateListOf<Title>(); var page by mutableIntStateOf(0); var read = -1; var done by mutableStateOf(false) }
 }
@@ -58,7 +60,11 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     var airing by mutableStateOf<Pair<String, List<Pair<Title, Episode>>>?>(null)
     /** Words the TV was asked to look for, until the search page takes them. */
     var find by mutableStateOf("")
+    /** The address of an add-on a link offered, until someone says yes or no. */
+    var get by mutableStateOf("")
     val top get() = stack.last()
+    /** Which way the last step went: into something (1) or back out (-1). */
+    var way = 1; private set
     /** A player that has made room for the rest of the app. */
     var corner by mutableStateOf<Screen?>(null)
     /** Whatever is playing, over the whole screen or in the corner. */
@@ -67,9 +73,9 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     fun grow() { corner?.let { corner = null; stack += it } }
     /** Something else that plays takes the corner's place. */
     private fun clear(r: Route) { if (r is Route.Play || r is Route.Remote || r is Route.Trailer) corner = null }
-    fun go(r: Route) { clear(r); stack += Screen(r) }
-    fun swap(r: Route) { clear(r); stack[stack.lastIndex] = Screen(r) }
-    fun back(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
+    fun go(r: Route) { clear(r); way = 1; stack += Screen(r) }
+    fun swap(r: Route) { clear(r); way = 1; stack[stack.lastIndex] = Screen(r) }
+    fun back(): Boolean = if (stack.size > 1) { way = -1; stack.removeAt(stack.lastIndex); true } else false
     fun reset() { stack.clear(); spots.clear(); rows.clear(); hints = emptyList(); hinted = ""; hero = null; sub = ""; stack += Screen(Route.Main); tab = "home" }
 
     fun open(t: Title) = if (t.type == "torrent") go(Route.Files("magnet:?xt=urn:btih:${t.id.removePrefix("torrent:")}", null, t.name)) else go(if (t.live) Route.Tune(t) else Route.Details(t))
@@ -108,9 +114,9 @@ class MainActivity : ComponentActivity() {
     /** Home was pressed. Some TVs can keep a small picture over whatever comes next. */
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (app.settings[P.pip] && app.playing && Pip.can(this)) Pip.enter(this) }
     override fun onPictureInPictureModeChanged(on: Boolean, c: android.content.res.Configuration) { super.onPictureInPictureModeChanged(on, c); app.pip = on }
-    override fun onStop() { super.onStop(); app.front = false; left = android.os.SystemClock.elapsedRealtime() }
+    override fun onStop() { super.onStop(); app.front = false; app.status.front(false); left = android.os.SystemClock.elapsedRealtime() }
     override fun onStart() {
-        super.onStart(); app.front = true; app.back()
+        super.onStart(); app.front = true; app.status.front(true); app.back()
         // A locked profile asks again when the TV has been doing something else for a while.
         if (left > 0 && android.os.SystemClock.elapsedRealtime() - left > 10 * 60_000 && app.profile?.locked == true && !app.handedOver) app.leave()
     }
@@ -126,15 +132,15 @@ object Pip {
     // Reading the profile here redraws everything in its colours and language when someone else starts watching.
     val who = app.profile; val look = app.settings[P.theme]; remember(who?.id) { who }; remember(look) { C.theme = C.themes.getValue(look); look }
     val accent = C.accents.getValue(app.settings[P.accent])
-    val holder = rememberSaveableStateHolder()
+    val holder = rememberSaveableStateHolder(); val stage = remember { Stage() }; val veil = remember { Veil() }
     var message by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var install by remember { mutableStateOf<String?>(null) }
+    val install = installer(app) { a, e -> if (a != null) message = "Add-on installed" to a.name.raw else if (e.isNotEmpty()) message = "Couldn't install the add-on" to e }
     // Arabic runs from right to left. The player keeps its own direction, since time always runs the same way on its bar.
     val way = if (Lang.rtl && nav.top.route !is Route.Play) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
-    CompositionLocalProvider(LocalAccent provides accent, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides Calm, androidx.compose.ui.platform.LocalLayoutDirection provides way) {
-        Box(Modifier.fillMaxSize().background(C.curtain)) {
+    CompositionLocalProvider(LocalAccent provides accent, LocalStage provides stage, LocalVeil provides veil, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides Calm, androidx.compose.ui.platform.LocalLayoutDirection provides way) {
+        Box(Modifier.fillMaxSize().background(C.curtain).veiled(veil)) {
             val profile = app.profile
-            if (profile == null) { FocusScope { WhoScreen(app) { nav.reset(); nav.corner = null; app.enter(it) } }; return@Box }
+            if (profile == null) { FocusScope { Arrive(-1) { WhoScreen(app) { nav.reset(); nav.corner = null; app.enter(it) } } }; return@Box }
             LaunchedEffect(pending) {
                 val i = pending ?: return@LaunchedEffect
                 handled()
@@ -144,7 +150,7 @@ object Pip {
                 when {
                     u.scheme == "tandem" && u.host == "home" -> nav.reset()
                     u.scheme == "magnet" -> nav.go(Route.Files(u.toString(), null, ""))
-                    u.scheme == "stremio" -> install = u.toString()
+                    u.scheme == "stremio" -> { val l = Link.of(u.toString()) ?: Link.Other; if (l is Link.Page || l is Link.Row) nav.reset(); if (!nav.follow(app, l)) message = "Couldn't open that link" to "That link only works in Stremio itself." }
                     u.scheme == "tandem" && u.host == "title" && u.pathSegments.size == 2 -> { val (type, id) = u.pathSegments; val t = app.library.entries["$type/$id"]?.title ?: Title(type, id, ""); if (app.see(t) != See.NO) { nav.reset(); nav.open(t) } else message = "Not in this profile" to "This profile only shows titles for its age." }
                     u.scheme == "content" || u.scheme == "file" -> withContext(Dispatchers.IO) { runCatching { app.contentResolver.openInputStream(u)!!.use { it.readBytes() } }.getOrNull() }
                         ?.takeIf { it.isNotEmpty() && it[0] == 'd'.code.toByte() }?.let { nav.go(Route.Files("", it, "")) } ?: run { message = "Couldn't open that file" to "It isn't a .torrent file." }
@@ -155,18 +161,20 @@ object Pip {
             if (left != null && left.seconds <= 0) { LaunchedEffect(Unit) { nav.corner = null; while (nav.top.route is Route.Play || nav.top.route is Route.Remote || nav.top.route is Route.Trailer) nav.back() }; FocusScope { KidsDone(app, profile, left) }; return@Box }
             val screen = nav.top
             BackHandler(nav.stack.size > 1 && screen.route !is Route.Play && screen.route !is Route.Remote) { nav.back() }
+            if (!app.pip) StageView(stage)
             // Android's own small window shows nothing but the picture.
             if (!app.pip) holder.SaveableStateProvider("${profile.id}/${screen.id}") {
                 FocusScope(screen.focus) {
                     when (val r = screen.route) {
                         Route.Main -> MainScreen(app, nav)
-                        is Route.Details -> Arrive { DetailsScreen(app, nav, r) }
+                        is Route.Details -> Arrive(nav.way) { DetailsScreen(app, nav, r) }
                         is Route.Tune -> TuneScreen(app, nav, r.title, r.past)
-                        is Route.Sources -> Arrive { SourcesScreen(app, nav, r) }
-                        is Route.Files -> Arrive { FilesScreen(app, nav, r) }
+                        is Route.Sources -> Arrive(nav.way) { SourcesScreen(app, nav, r) }
+                        is Route.Files -> Arrive(nav.way) { FilesScreen(app, nav, r) }
                         is Route.Remote -> RemoteScreen(app, r.request) { nav.back() }
-                        is Route.Clips -> Arrive { ClipsScreen(nav, r.title, r.clips) }
-                        is Route.Whole -> Arrive { WholeScreen(app, nav, r) }
+                        is Route.Finder -> Arrive(nav.way) { FinderScreen(app, nav, r) }
+                        is Route.Clips -> Arrive(nav.way) { ClipsScreen(nav, r.title, r.clips) }
+                        is Route.Whole -> Arrive(nav.way) { WholeScreen(app, nav, r) }
                         is Route.Trailer -> TrailerScreen(r.clip) { if (nav.top === screen) nav.back() }
                         is Route.Play -> {}
                     }
@@ -180,19 +188,14 @@ object Pip {
             } } }
             var soon by remember { mutableStateOf(false) }; val near = left != null && left.seconds in 1..300
             LaunchedEffect(near) { if (near) { soon = true; delay(9000) }; soon = false }
-            if (soon) T(if (left?.why == "bed") "Bedtime in five minutes" else "Five minutes left for today", Modifier.align(Alignment.TopCenter).padding(30.dp).background(C.fold, androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(20.dp, 12.dp).spoken(), 18)
+            if (soon) T(if (left?.why == "bed") "Bedtime in five minutes" else "Five minutes left for today", Modifier.align(Alignment.TopCenter).rise((-14).dp).padding(30.dp).background(C.fold, androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(20.dp, 12.dp).spoken(), 18)
             app.plans.ring?.takeIf { app.mayShow(it.channel) }?.let { p -> Pick(p.name.raw, listOf(Item("Watch") { app.plans.ring = null; nav.go(Route.Tune(p.channel, null)) }, Item("Not now") { app.plans.ring = null }), { app.plans.ring = null }, "${hour(p.start).opening} on ${ChannelName.tidy(p.channel.name).raw}") }
             // A child's wishes wait here for the first grown-up who opens their profile.
             var hidden by remember(profile.id) { mutableStateOf(emptySet<String>()) }
             if (!profile.limited && screen.route == Route.Main) app.profiles.list.firstOrNull { it.age > 0 && it.kid.news && it.id !in hidden }?.let { c -> AsksPanel(app, c.id) { hidden = hidden + c.id } }
             app.update?.let { u -> UpdatePanel(app, u) }
             message?.let { (a, b) -> Confirm(a, b, "OK", { message = null }, no = "Close") {} }
-            install?.let { u ->
-                val scope = rememberCoroutineScope()
-                Confirm("Install this add-on?", u.replace("stremio://", "https://"), "Install add-on", { install = null }) {
-                    scope.launch { message = try { "Add-on installed" to app.addons.install(u).name } catch (e: Exception) { "Couldn't install the add-on" to (e.message ?: "") } }
-                }
-            }
+            nav.get.takeIf { it.isNotEmpty() }?.let { u -> if (profile.limited) Confirm("Not in this profile", "This profile is limited. Switch to another one to open torrents and add-ons.", "OK", { nav.get = "" }, no = "Close") {} else Confirm("Install this add-on?", u.raw, "Install add-on", { nav.get = "" }) { install(u) } }
         }
     }
 }

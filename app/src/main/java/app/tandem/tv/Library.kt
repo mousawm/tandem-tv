@@ -25,8 +25,8 @@ data class Entry(
     val watchedCount get() = videos.values.count { it.watched }
 }
 
-private fun Episode.json() = JSONObject().put("id", id).put("s", season).put("n", number).put("name", name).put("aired", aired).put("still", still).put("about", about)
-private fun episodeOf(o: JSONObject) = Episode(o.str("id"), o.optInt("s"), o.optInt("n"), o.str("name"), o.optLong("aired"), o.str("still"), o.str("about"))
+private fun Episode.json() = JSONObject().put("id", id).put("s", season).put("n", number).put("name", name).put("aired", aired).put("still", still).put("about", about).put("loose", loose)
+private fun episodeOf(o: JSONObject) = Episode(o.str("id"), o.optInt("s"), o.optInt("n"), o.str("name"), o.optLong("aired"), o.str("still"), o.str("about"), o.optBoolean("loose"))
 
 fun Entry.json(): JSONObject = JSONObject().put("title", title.json()).put("watchlist", watchlist).put("collections", JSONArray(collections.toList()))
     .put("dropped", dropped).put("lastVideo", lastVideo).put("lastLabel", lastLabel).put("at", at).put("added", added).put("next", next?.json()).put("sourceGroup", sourceGroup).put("sources", JSONArray(sources)).put("mine", mine)
@@ -104,7 +104,7 @@ class Library(private val file: File, private val scope: CoroutineScope) {
             newly = done && was?.watched != true
             // Rewatching something finished keeps it finished until there's real progress to resume.
             val videos = e.videos + (video to Progress(if (done) 0 else pos, dur, done, System.currentTimeMillis()))
-            e.copy(videos = videos, lastVideo = video, lastLabel = ep?.let { "${it.code}  ${it.name}" }.orEmpty(), at = System.currentTimeMillis(), dropped = false,
+            e.copy(videos = videos, lastVideo = video, lastLabel = ep?.label.orEmpty(), at = System.currentTimeMillis(), dropped = false,
                 sourceGroup = from?.group.orEmpty().ifEmpty { e.sourceGroup }, sources = if (from == null) e.sources else (listOf(from.key) + (e.sources - from.key)).take(20), next = meta?.let { nextEpisode(it, videos) } ?: e.next)
         }
         return newly

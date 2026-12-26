@@ -35,7 +35,7 @@ suspend fun nextOf(app: App, r: PlayRequest, source: Source = r.source, vlc: Boo
     val eps = m.episodes.filter { it.season > 0 && (it.aired == 0L || it.out()) }
     val n = (if (s[P.nextRandom]) eps.filter { it.id != ep.id }.randomOrNull() else eps.getOrNull(eps.indexOfFirst { it.id == ep.id }.let { if (it < 0) return null else it + 1 })) ?: return null
     val got = mutableListOf<Source>()
-    app.addons.sources("series", n.id, s.int(P.addonTimeout)) { _, l -> got += l }
+    app.addons.sources(r.title.type, n.id, s.int(P.addonTimeout), r.title.id) { _, l -> got += l }
     val ranked = Rank.order(got, s, minutesOf(m.runtime), app.library[r.title].sources).filter { it.filtered == null && it.source.external.isEmpty() }.map { it.source }
     val pick = ranked.firstOrNull { source.group.isNotEmpty() && it.group == source.group } ?: ranked.firstOrNull { it.hash.isNotEmpty() && it.hash == source.hash } ?: ranked.firstOrNull { it.quality == source.quality } ?: ranked.firstOrNull() ?: return null
     return PlayRequest(r.title, n, n.id, pick, m, ranked - pick, 0, vlc = vlc, via = r.via)

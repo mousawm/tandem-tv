@@ -24,6 +24,8 @@ sealed interface FromPhone {
 class Phone(private val app: App, private val subs: Boolean = false, private val onReceive: (FromPhone) -> Unit) : NanoHTTPD(0) {
     private val key = ByteArray(6).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private var messageOk = true
+    /** An add-on that was sent before it had been set up. */
+    private var setup: Addon? = null
 
     fun address(): String? = localIp(app)?.let { "http://$it:$listeningPort/$key" }
 
@@ -35,7 +37,7 @@ class Phone(private val app: App, private val subs: Boolean = false, private val
         var note = ""
         if (s.method == Method.POST) {
             val files = HashMap<String, String>()
-            messageOk = true
+            messageOk = true; setup = null
             note = try { s.parseBody(files); act(action, s.parameters.mapValues { it.value.firstOrNull().orEmpty() }, files) } catch (e: Exception) { messageOk = false; e.message ?: "That didn't work." }
         }
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", page(note, action))
@@ -64,7 +66,7 @@ class Phone(private val app: App, private val subs: Boolean = false, private val
         }
         "provider" -> { val x = Xtream.of(q["server"].orEmpty(), q["user"].orEmpty(), q["pass"].orEmpty()) ?: throw IllegalArgumentException("Fill in the server, the user name and the password."); val l = runBlocking { app.live.add(q["name"].orEmpty(), x.list) }; onReceive(FromPhone.Channels(l)); "Added ${l.count} channels. Look under Live TV." }
         "guide" -> { runBlocking { app.live.addGuide(q["url"].orEmpty()) }; app.live.status.ifEmpty { "Added the guide." } }
-        "addon" -> { val a = runBlocking { app.addons.install(q["url"].orEmpty()) }; "Installed ${a.name.raw}." }
+        "addon" -> { val a = runBlocking { try { app.addons.install(q["url"].orEmpty(), q["anyway"] == "1") } catch (e: NeedsSetup) { setup = e.addon; null } }; if (a == null) "${setup!!.name.opening} needs setting up first. Fill in its options, copy the link it gives you, and paste that link under Add-on." else "Installed ${a.name.raw}." }
         "trakt" -> { app.onMain { app.settings.set(P.traktId, q["id"].orEmpty()); app.settings.set(P.traktSecret, q["secret"].orEmpty()) }; "Saved. Now choose Connect on your TV." }
         "simkl" -> { app.onMain { app.settings.set(P.simklId, q["id"].orEmpty()) }; "Saved. Now choose Connect under Simkl on your TV." }
         "mal" -> { app.onMain { app.settings.set(P.malId, q["id"].orEmpty()); app.settings.set(P.malSecret, q["secret"].orEmpty()); listOf("verifier", "state").forEach { app.settings.put("mal.$it", null) }; app.addons.refresh() }; Thread.sleep(300); "Saved. Now sign in, under MyAnimeList below." }
@@ -106,9 +108,10 @@ class Phone(private val app: App, private val subs: Boolean = false, private val
 :root{color-scheme:dark}body{margin:0;background:#101010;color:#efece6;font:17px/1.45 system-ui,sans-serif}main{max-width:32rem;margin:auto;padding:1.5rem 1.25rem 4rem}
 h1{font-size:1.6rem;margin:.2rem 0 1rem}h2{font-size:1.1rem;margin:2.2rem 0 .3rem}p{margin:.2rem 0 .7rem;color:#b3afa8}b{overflow-wrap:anywhere}
 input{box-sizing:border-box;width:100%;padding:.8rem;margin:.25rem 0;border:1px solid #77736c;border-radius:.4rem;background:#1c1c1c;color:inherit;font:inherit}
-button,a.b{display:block;box-sizing:border-box;width:100%;padding:.85rem;margin-top:.4rem;border:0;border-radius:.4rem;background:#ffc84a;color:#241a00;font:600 1rem system-ui;text-align:center;text-decoration:none}
+button,a.b{display:block;box-sizing:border-box;width:100%;padding:.85rem;margin-top:.4rem;border:0;border-radius:.4rem;background:#ffc84a;color:#241a00;font:600 1rem system-ui;text-align:center;text-decoration:none}button.q{background:#2b2b2b;color:inherit}
 :focus-visible{outline:3px solid #fff;outline-offset:2px}.n{padding:.8rem 1rem;border-radius:.4rem;background:#1f5c4a;color:#fff}.n.x{background:#8c2f3c}</style><main><h1>${t("Send to your TV")}</h1>
 ${if (note.isEmpty()) "" else "<p role=status class='n${if (messageOk) "" else " x"}'>${t(note)}</p>"}
+${setup?.let { a -> """<a class=b href="${esc(a.setup)}" target=_blank rel=noopener>${t("Open its options")}</a><form method=post action="/$key/addon"><input type=hidden name=url value="${esc(a.url)}"><input type=hidden name=anyway value=1><button class=q>${t("Install it anyway")}</button></form>""" }.orEmpty()}
 ${parts.joinToString("\n")}</main></html>"""
     }
 
@@ -138,6 +141,6 @@ object Backup {
             for (c in o.optJSONArray("children").objects()) app.profiles.list.firstOrNull { it.age > 0 && it.name == c.str("name") }?.let { p -> app.changed(p.copy(age = c.optInt("age", p.age).coerceIn(1, 17), kid = Kid.of(c.optJSONObject("kid")).copy(asks = p.kid.asks, news = p.kid.news))) }
             app.ages.share(app.profiles, o.optJSONArray("allowed").strings())
         }
-        for (a in o.optJSONArray("addons").objects()) runCatching { app.addons.install(a.str("url")) }
+        for (a in o.optJSONArray("addons").objects()) runCatching { app.addons.install(a.str("url"), true) }
     }
 }

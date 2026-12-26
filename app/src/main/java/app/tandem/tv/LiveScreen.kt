@@ -229,17 +229,17 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         Live.watched(app.settings, t); sent = true
         if (app.settings.player(r.title) in setOf("in", "vlc")) nav.swap(Route.Play(r)) else start(r)
     }
-    Box(Modifier.fillMaxSize().padding(48.dp), Alignment.CenterStart) {
-        if (bad.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { Logo(t, Modifier.size(158.dp, 89.dp).clip(RoundedCornerShape(6.dp))); Column { T(ChannelName.tidy(t.name).raw, size = 26, weight = FontWeight.Bold); T("Finding the channel", color = C.dust) } }
+    Arrive { Box(Modifier.fillMaxSize().padding(48.dp), Alignment.CenterStart) {
+        if (bad.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { Logo(t, Modifier.size(158.dp, 89.dp).clip(RoundedCornerShape(6.dp))); Column { T(ChannelName.tidy(t.name).raw, size = 26, weight = FontWeight.Bold); T("Finding the channel", color = C.dust) }; Spinner(24.dp) }
         else Notice("This channel isn't available", bad) { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Try again", { again++ }, main = true, first = true); Btn("Go back", { nav.back() }) } }
-    }
+    } }
 }
 
 /** Lists and guides under Settings. */
 fun LazyListScope.livePage(app: App, note: String, line: @Composable (String, String, String, String, () -> Unit) -> Unit, add: () -> Unit, addGuide: () -> Unit, sel: (Any) -> Unit) {
     val live = app.live
     item { T("Channel lists and guides are shared by all profiles. Channels from add-ons appear in Live TV by themselves.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
-    item { Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Add channels", add, icon = "plus"); Btn("Add a guide", addGuide, icon = "plus") } }
+    item { Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Add channels", add, Modifier.head(), icon = "plus"); Btn("Add a guide", addGuide, icon = "plus") } }
     if (note.isNotEmpty() || live.status.isNotEmpty()) item { T(note.ifEmpty { live.status }, Modifier.padding(8.dp).spoken(), color = C.dust) }
     items(live.lists.toList(), key = { it.id }) { l -> line("cl${l.id}", l.name.raw, (if (l.url.isEmpty()) "Sent from a phone" else hostOf(l.url)).raw, "${l.count} channels") { sel(l) } }
     items(live.guides.toList(), key = { it }) { g -> line("cg$g", "Programme guide", hostOf(g).raw, if (live.guideAt > 0) "Read ${day(live.guideAt)}" else "") { sel(g) } }

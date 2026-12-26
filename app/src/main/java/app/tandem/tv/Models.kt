@@ -31,9 +31,13 @@ data class Title(
     }
 }
 
-data class Episode(val id: String, val season: Int, val number: Int, val name: String, val aired: Long, val still: String, val about: String) {
-    val code get() = "S%02dE%02d".format(season, number)
-    fun out(now: Long = System.currentTimeMillis()) = aired in 1..now
+/** `loose` is a video in a plain list, such as a channel's clips. Its season and number are only its place in that list, and nobody else knows them. */
+data class Episode(val id: String, val season: Int, val number: Int, val name: String, val aired: Long, val still: String, val about: String, val loose: Boolean = false) {
+    val code get() = if (loose) "" else "S%02dE%02d".format(season, number)
+    val label get() = if (loose) name else "$code  $name"
+    /** The same for the screen, where its name must stay as it is. */
+    val said get() = if (loose) name.raw else "$code  ${name.raw}"
+    fun out(now: Long = System.currentTimeMillis()) = aired in 1..now || loose && aired == 0L
 }
 
 /** A trailer or other short video on YouTube. */
@@ -65,16 +69,21 @@ data class Meta(
             return all.filter { it.first.isNotEmpty() }.distinctBy { it.first }.mapIndexed { i, (id, kind) -> Clip(names[id]?.takeIf { it.isNotEmpty() && !it.equals(plain(o.str("name")), true) } ?: "$kind ${i + 1}", id, kind) }
         }
         fun of(o: JSONObject): Meta {
-            val eps = o.optJSONArray("videos").objects().mapNotNull { v ->
+            fun video(v: JSONObject, s: Int, n: Int, loose: Boolean) = Episode(v.str("id"), s, n, plain(v.str("name").ifEmpty { v.str("title") }).ifEmpty { if (loose) "Video $n" else "Episode $n" },
+                parseTime(v.str("released").ifEmpty { v.str("firstAired") }), v.str("thumbnail"), plain(v.str("overview").ifEmpty { v.str("description") }), loose)
+            val videos = o.optJSONArray("videos").objects(); val usual = o.optJSONObject("behaviorHints")?.str("defaultVideoId").orEmpty()
+            val numbered = videos.mapNotNull { v ->
                 val s = v.optInt("season", -1)
                 val n = v.optInt("episode", v.optInt("number", -1))
-                if (s < 0 || n < 0) null else Episode(v.str("id"), s, n, plain(v.str("name").ifEmpty { v.str("title") }).ifEmpty { "Episode $n" },
-                    parseTime(v.str("released").ifEmpty { v.str("firstAired") }), v.str("thumbnail"), plain(v.str("overview").ifEmpty { v.str("description") }))
+                if (s < 0 || n < 0) null else video(v, s, n, false)
             }.distinctBy { it.id }.sortedWith(compareBy({ if (it.season == 0) Int.MAX_VALUE else it.season }, { it.number }))
+            // Without a single number they're a plain list, kept in the order it came. One video, or one that's meant to play, is a film.
+            val plain = if (numbered.isEmpty()) videos.filter { it.str("id").isNotEmpty() }.distinctBy { it.str("id") } else emptyList()
+            val eps = if (plain.size > 1 && usual.isEmpty()) plain.mapIndexed { i, v -> video(v, 1, i + 1, true) } else numbered
             return Meta(
                 Title.of(o), o.str("runtime"), o.optJSONArray("cast").strings().map(::plain), o.optJSONArray("director").strings().map(::plain), o.str("country"),
                 o.str("awards"), clips(o), eps,
-                o.optJSONObject("behaviorHints")?.str("defaultVideoId").orEmpty(),
+                usual.ifEmpty { plain.singleOrNull()?.str("id").orEmpty() },
             )
         }
     }
@@ -94,8 +103,15 @@ data class Source(
 ) {
     val torrent get() = hash.isNotEmpty() || url.startsWith("magnet:")
     val key get() = hash.ifEmpty { url } + "#" + fileIndex
+    /** Leads somewhere instead of playing. */
+    val leads get() = external.isNotEmpty() && url.isEmpty() && hash.isEmpty()
     /** Its file, or the first line that says something. Some add-ons only give a size and a picture of a disk. */
-    fun called(film: String) = filename.ifEmpty { text.lineSequence().firstOrNull { Regex("""\p{L}{4,}""").containsMatchIn(it) }?.trim() ?: film }
+    fun called(film: String): String {
+        val says = text.lineSequence().firstOrNull { Regex("""\p{L}{4,}""").containsMatchIn(it) }?.trim()
+        // Where a link leads may be in its name, in its text or in both.
+        val own = if (leads) name.lineSequence().first().trim().takeIf { it.isNotEmpty() && it != addon } else null
+        return if (own != null) listOfNotNull(own.takeIf { says?.contains(it, true) != true }, says).joinToString("  ") else filename.ifEmpty { says ?: film }
+    }
 }
 
 /** Reads quality, size and seeders out of the free text add-ons return. */
