@@ -378,7 +378,7 @@ private class SkipButton(private val app: App) {
         if (view != null || !android.provider.Settings.canDrawOverlays(app)) return
         fun done(f: suspend () -> Unit) { hide(); app.scope.launch { try { f() } catch (e: IOException) { Log.add("Kodi", "${e.message}") } } }
         val dp = app.resources.displayMetrics.density; val v = android.widget.TextView(app).apply {
-            text = tr(part.name); textSize = 18f; setTextColor(C.ink.toArgb()); typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL); setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (12 * dp).toInt())
+            text = tr(part.name); textSize = 18f; setTextColor(C.ink.toArgb()); typeface = runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, R.font.alexandria_medium) }.getOrNull(); setPadding((22 * dp).toInt(), (12 * dp).toInt(), (22 * dp).toInt(), (12 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply { setColor(C.accents.getValue(app.settings[P.accent]).toArgb()); cornerRadius = 6 * dp }; isFocusable = true; isFocusableInTouchMode = true
             setOnClickListener { done(onSkip) }
             setOnKeyListener { _, k, e ->

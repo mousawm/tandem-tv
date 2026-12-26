@@ -73,7 +73,7 @@ class App : Application(), SingletonImageLoader.Factory {
     }
 
     /** Codes such as S01E02 and what's sent to services need plain digits, whatever the TV's language writes. Dates shown to people use Lang.locale. */
-    private fun plainNumbers() = java.util.Locale.setDefault(java.util.Locale.US)
+    fun plainNumbers() = java.util.Locale.setDefault(java.util.Locale.US)
     override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); plainNumbers(); if (::settings.isInitialized) Lang.use(this, settings[P.language]) }
 
     fun installDefaults() { firstRun = true; scope.launch { addons.addDefaults(); firstRun = false } }

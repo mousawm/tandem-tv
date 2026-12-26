@@ -132,7 +132,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
         CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides remember(list) { FromTheTop(list, usual, gap) }) { LazyColumn(state = list, contentPadding = PaddingValues(48.dp, 52.dp, 48.dp, 40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "head") { Column(Modifier.widthIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (t.name.isEmpty()) T("Loading", size = 40, weight = FontWeight.Bold) else NameArt(t, 104.dp, 42, Modifier.padding(bottom = 6.dp), 420.dp, low = true)
-                T(facts, size = 15, weight = FontWeight.Medium, lines = 1)
+                T(facts, size = 15, weight = FontWeight.Medium, lines = 2)
                 T(t.about, size = 16, lines = 4)
                 if (m != null && m.cast.isNotEmpty()) T("With ${m.cast.take(4).joinToString(", ")}" + if (m.directors.isNotEmpty()) ". Directed by ${m.directors.take(2).joinToString(" and ")}." else ".", size = 14, color = C.dust, lines = 2)
                 if (looked && m == null) T("Details aren't available, but you can still look for sources.", size = 14, color = C.dust)

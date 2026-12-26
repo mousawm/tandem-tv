@@ -124,8 +124,13 @@ object Focus {
     }
 }
 
+/** Tandem's own letters, Latin and Arabic alike. Android's stand in for whatever they don't have. */
+val lettering = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.alexandria_regular), androidx.compose.ui.text.font.Font(R.font.alexandria_medium, FontWeight.Medium), androidx.compose.ui.text.font.Font(R.font.alexandria_semibold, FontWeight.SemiBold), androidx.compose.ui.text.font.Font(R.font.alexandria_bold, FontWeight.Bold))
+/** Times count up and down in place, so their figures must all be equally wide. */
+private val ticking = Regex("\\d:\\d\\d")
+
 @Composable fun T(text: String, modifier: Modifier = Modifier, size: Int = 16, weight: FontWeight = FontWeight.Normal, color: Color = C.linen, lines: Int = Int.MAX_VALUE, center: Boolean = false) =
-    BasicText(tr(text), if (size >= 18 && weight >= FontWeight.SemiBold) modifier.semantics { heading() } else modifier, TextStyle(color = color, fontSize = size.sp, fontWeight = weight, lineHeight = (size * 1.35f).sp, letterSpacing = if (size >= 24) (-0.3).sp else 0.sp,
+    BasicText(tr(text), if (size >= 18 && weight >= FontWeight.SemiBold) modifier.semantics { heading() } else modifier, TextStyle(color = color, fontFamily = lettering, fontFeatureSettings = if (ticking.containsMatchIn(text)) "tnum" else null, fontSize = size.sp, fontWeight = weight, lineHeight = (size * 1.35f).sp, letterSpacing = if (size >= 24) (-0.3).sp else 0.sp,
         textAlign = if (center) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
         // A sentence runs in its own direction, even where the page around it doesn't.
         textDirection = if (Lang.rtl) androidx.compose.ui.text.style.TextDirection.Content else androidx.compose.ui.text.style.TextDirection.Unspecified), overflow = TextOverflow.Ellipsis, maxLines = lines)
@@ -268,7 +273,8 @@ val LocalSpread = compositionLocalOf<Spread?> { null }
     val width = if (wide) tall * 0.78f * 16 / 9 else tall / 1.5f; val height = if (wide) tall * 0.78f else tall
     val spread = LocalSpread.current.takeIf { at >= 0 }; val opens = spread != null && !wide && t.background.isNotEmpty(); val flip = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
     var chosen by remember { mutableStateOf(false) }
-    if (opens) DisposableEffect(spread, at, chosen) { if (chosen) spread!!.chose(at, true); onDispose { if (chosen) spread!!.chose(at, false) } }
+    // Not "if it's still chosen" when closing: by then it no longer is, and every poster passed would stay open and push the rest away.
+    if (opens && chosen) DisposableEffect(spread, at) { spread!!.chose(at, true); onDispose { spread.chose(at, false) } }
     val showing by remember(spread, at) { derivedStateOf { (spread?.of(at) ?: 0f) > .01f } }; val p = entry?.videos?.get(entry.lastVideo); val under = !wide && (settings[P.titles] || spread == null && caption.isNotEmpty() && !Form.phone)
     val aside = if (spread != null) Modifier.graphicsLayer { translationX = spread.aside(at) * if (flip) -1 else 1 } else Modifier
     Column(modifier.width(width)) {
@@ -437,7 +443,7 @@ val LocalMenu = staticCompositionLocalOf { FocusRequester.Default }
             android.view.KeyEvent.KEYCODE_DPAD_LEFT -> value.isEmpty() && mover.moveFocus(FocusDirection.Left); android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> value.isEmpty() && mover.moveFocus(FocusDirection.Right); else -> false
         } }
         .border(2.dp, if (focused) LocalAccent.current else Color.Transparent, RoundedCornerShape(24.dp)).background(C.button, RoundedCornerShape(24.dp)).padding(20.dp, 11.dp),
-        textStyle = TextStyle(C.linen, 18.sp), singleLine = true, cursorBrush = SolidColor(LocalAccent.current),
+        textStyle = TextStyle(C.linen, 18.sp, fontFamily = lettering), singleLine = true, cursorBrush = SolidColor(LocalAccent.current),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (digits) KeyboardType.NumberPassword else if (secret) KeyboardType.Password else KeyboardType.Text, imeAction = ImeAction.Done, autoCorrectEnabled = false),
         keyboardActions = KeyboardActions(onDone = { onDone() }), decorationBox = { inner -> Box { if (value.isEmpty()) T(hint, size = 18, color = C.dust); inner() } })

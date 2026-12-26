@@ -101,7 +101,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         Bar(Modifier.padding(side, if (lead == null) top(28.dp) else 14.dp, side, 12.dp)) {
             Btn(title, { if (mine == null) pick = "list" }, Modifier.widthIn(max = 300.dp), key = "list", icon = "live", first = true)
             if (groups.isNotEmpty()) Btn(if (group.isEmpty()) "All groups" else group.raw, { pick = "group" }, Modifier.widthIn(max = 200.dp), key = "group")
-            if (key != "plans") Btn(if (find.isEmpty()) "Find a channel" else "“$find”", { if (find.isEmpty()) pick = "find" else { find = ""; page = 0 } }, Modifier.widthIn(max = 200.dp), key = "find", icon = "search")
+            if (key != "plans") Btn(if (find.isEmpty()) "Find a channel" else "“$find”", { if (find.isEmpty()) pick = "find" else { find = ""; page = 0 } }, Modifier.widthIn(max = 260.dp), key = "find", icon = "search")
             if (live.guideAt > 0 && key != "plans") Btn(if (timeline) "Channels" else "Guide", { timeline = !timeline }, key = "guide")
             if (key == "plans") Btn("Channels", { plans(false) }, key = "guide") else if (!limited || app.plans.list.any { app.mayShow(it.channel) }) Btn("Recordings", { plans(true) }, key = "plans", icon = "rec")
             if (!limited && key != "plans") Btn("Add channels", { add = true }, icon = "plus")

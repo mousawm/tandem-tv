@@ -29,9 +29,11 @@ val wideSide: Dp get() = if (Form.phone) 20.dp else 48.dp
 /** The room above a page. A phone has its clock and battery there. */
 @Composable fun top(tv: Dp): Dp = if (Form.phone) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp else tv
 
-/** The buttons at the top of a page. On a phone they run on past the edge, to be pushed along. */
+/** The buttons at the top of a page. On a phone they run on past the edge, to be pushed along. On a TV they go on below when the words are too long for one line. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun Bar(modifier: Modifier = Modifier, gap: Dp = 10.dp, content: @Composable RowScope.() -> Unit) =
-    Row(if (Form.phone) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).then(modifier) else modifier, Arrangement.spacedBy(gap), Alignment.CenterVertically, content)
+    if (Form.phone) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).then(modifier), Arrangement.spacedBy(gap), Alignment.CenterVertically, content)
+    else FlowRow(modifier, Arrangement.spacedBy(gap), Arrangement.spacedBy(gap), Alignment.CenterVertically) { content() }
 
 /** Buttons that belong together. They go on below when there's no room beside each other. */
 @OptIn(ExperimentalLayoutApi::class)

@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
         WindowInsetsControllerCompat(window, window.decorView).apply { if (Form.phone && !playing) show(WindowInsetsCompat.Type.systemBars()) else hide(WindowInsetsCompat.Type.systemBars()) } }
 
     override fun onCreate(state: Bundle?) {
-        super.onCreate(state); Form.read(this, app.settings[P.layout]); turn(false)
+        super.onCreate(state); /* Android puts the TV's own way of writing numbers back when it opens the window. */ (application as App).plainNumbers(); Form.read(this, app.settings[P.layout]); turn(false)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
         if (state == null) pending = intent
