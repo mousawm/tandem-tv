@@ -15,8 +15,23 @@ import kotlinx.coroutines.*
 /** What a search box offers while you type: up to four names that match, from the section it searches. */
 object Hints {
     const val MOST = 4
-    private val marks = Regex("\\p{M}+"); private val gaps = Regex("[^\\p{L}\\p{N}]+")
-    fun plain(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(marks, "").replace(gaps, " ").trim()
+    /** Letters people type for one another, and the ones an accent can't be taken off. */
+    private val same = mapOf('ة' to 'ه', 'ى' to 'ي', 'ی' to 'ي', 'ک' to 'ك', 'ٱ' to 'ا', 'ı' to 'i', 'ø' to 'o', 'ł' to 'l', 'đ' to 'd')
+    /** A name without capitals, accents, vowel marks and signs, so it's found however it's typed. */
+    fun plain(s: String): String {
+        val low = s.lowercase(); val b = StringBuilder(low.length)
+        for (c in if (low.all { it < '\u0080' }) low else java.text.Normalizer.normalize(low, java.text.Normalizer.Form.NFD)) when (Character.getType(c).toByte()) {
+            Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> {}
+            Character.DECIMAL_DIGIT_NUMBER -> b.append(Character.digit(c, 10))
+            // The stroke that only makes an Arabic word longer.
+            Character.MODIFIER_LETTER -> if (c != 'ـ') b.append(c)
+            Character.LOWERCASE_LETTER, Character.UPPERCASE_LETTER, Character.TITLECASE_LETTER, Character.OTHER_LETTER, Character.OTHER_NUMBER, Character.LETTER_NUMBER, Character.SURROGATE -> b.append(same[c] ?: c)
+            else -> if (b.isNotEmpty() && b.last() != ' ') b.append(' ')
+        }
+        return b.trimEnd().toString()
+    }
+    /** Tells which names have every word that was typed. */
+    fun having(typed: String): (String) -> Boolean { val q = typed.trim(); val w = plain(q).split(' ').filter { it.isNotEmpty() }; return if (w.isEmpty()) ({ it.contains(q, true) }) else ({ n -> plain(n).let { p -> w.all { it in p } } }) }
 
     /** 0 is the best. Null when the name doesn't match what was typed. */
     private fun rank(name: String, q: String): Int? {
@@ -86,6 +101,6 @@ object Hints {
             if (list.isEmpty()) T(if (v.trim().length < 2) "Matching channels show here." else "No channel matches yet.", Modifier.padding(14.dp, 10.dp), 14, color = C.dust)
             else HintList(list, doors, field, go) { t -> onClose(); open(t, list) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Find", { onClose(); find(v) }, Modifier.focusRequester(go), main = true); Btn("Cancel", cancel) }
+        Acts { Btn("Find", { onClose(); find(v) }, Modifier.focusRequester(go), main = true); Btn("Cancel", cancel) }
     }
 }

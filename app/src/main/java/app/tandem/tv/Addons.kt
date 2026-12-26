@@ -36,8 +36,19 @@ class Net(cacheDir: File) {
         val call = client.newBuilder().callTimeout(seconds.toLong(), TimeUnit.SECONDS).build()
             .newCall(Request.Builder().url(url).apply { if (fresh) cacheControl(CacheControl.FORCE_NETWORK) }.build())
         val stop = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
-        try { call.execute().use { r -> if (!r.isSuccessful) throw IOException("The server answered ${r.code}"); r.body.string() } } finally { stop?.dispose() }
+        try { call.execute().use { r -> if (!r.isSuccessful) throw Answered(r.code); r.body.string() } } finally { stop?.dispose() }
     }
+}
+
+/** The server was there, but said no. */
+class Answered(val code: Int) : IOException("The server answered $code")
+/** An add-on that gave no answer, and what is known about the reason. */
+class NoAnswer(val addon: Addon, val why: String)
+fun excuse(e: Exception): String = when {
+    e is Answered -> when (e.code) { 401, 403 -> "It refused. It may need setting up, or an account."; 404, 410 -> "It has nothing at this address. It may have moved."; 429 -> "It's getting too many requests. Try again later."; in 500..599 -> "Its server has a problem. Try again later."; else -> "Its server answered with error ${e.code}." }
+    e is java.io.InterruptedIOException -> "It took too long."
+    e is org.json.JSONException -> "It sent something Tandem can't read."
+    else -> "Tandem couldn't reach it."
 }
 
 data class Catalog(val addon: Addon, val type: String, val id: String, val name: String, val genres: List<String>, val needsGenre: Boolean, val search: Boolean, val needsSearch: Boolean, val skip: Boolean) {
@@ -222,8 +233,8 @@ class Addons(private val file: File, private val net: Net) {
     }
 
     /** Asks every add-on at once and reports sources as they arrive. Returns the add-ons that failed. `title` is whose video it is, as some titles bring their own. */
-    suspend fun sources(type: String, video: String, seconds: Int, title: String = "", onFound: suspend (Addon, List<Source>) -> Unit): List<String> = coroutineScope {
-        val bad = java.util.Collections.synchronizedList(mutableListOf<String>())
+    suspend fun sources(type: String, video: String, seconds: Int, title: String = "", onFound: suspend (Addon, List<Source>) -> Unit): List<NoAnswer> = coroutineScope {
+        val bad = java.util.Collections.synchronizedList(mutableListOf<NoAnswer>())
         fun read(l: List<JSONObject>, a: Addon, from: Int) = l.mapIndexed { n, s -> Parse.source(s, a.name, from + n) }.filter { it.url.isNotEmpty() || it.hash.isNotEmpty() || it.external.isNotEmpty() }
         launch {
             // Films and shows with an IMDb number are described by add-ons that only know about them.
@@ -235,7 +246,7 @@ class Addons(private val file: File, private val net: Net) {
                 try {
                     val o = JSONObject(net.text(url(a, "stream", type, video), seconds))
                     onFound(a, read(o.optJSONArray("streams").objects(), a, i * 10_000))
-                } catch (e: CancellationException) { throw e } catch (e: Exception) { bad += a.name; Log.add("Sources", "${a.name}: ${e.message}"); onFound(a, emptyList()) }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { bad += NoAnswer(a, excuse(e)); Log.add("Sources", "${a.name}: ${e.message}"); onFound(a, emptyList()) }
             }
         }.joinAll()
         bad.toList()

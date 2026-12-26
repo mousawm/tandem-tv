@@ -1,1 +1,1 @@
-<resources><style name="Tandem" parent="android:Theme.Material.NoActionBar"><item name="android:windowBackground">#1D1426</item><item name="android:colorBackground">#1D1426</item><item name="android:colorAccent">#FFC84A</item></style></resources>
+<resources><style name="Tandem" parent="android:Theme.Material.NoActionBar"><item name="android:windowBackground">#0B1324</item><item name="android:colorBackground">#0B1324</item><item name="android:colorAccent">#FFFAF0</item></style></resources>

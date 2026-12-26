@@ -33,7 +33,7 @@ fun hour(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefaul
 /** A channel's logo, whole and on a background it can be seen against. Its name stands in until there's a picture. */
 @Composable fun Logo(t: Title, modifier: Modifier = Modifier, inset: Dp = 12.dp, size: Int = 15) {
     val url = t.logo.ifEmpty { t.poster }; var shown by remember(url) { mutableStateOf(false) }; var plate by remember(url) { mutableStateOf(plates[url]) }
-    val usual = C.raised
+    val usual = C.fold
     Box(modifier.background(plate?.let { Color(it) } ?: usual), Alignment.Center) {
         if (!shown) T(ChannelName.tidy(t.name).raw, Modifier.padding(8.dp), size, color = C.dust, lines = 3, center = true)
         if (url.isNotEmpty()) AsyncImage(ImageRequest.Builder(LocalContext.current).data(url).allowHardware(false).size(360).build(), null, Modifier.fillMaxSize().padding(inset), onState = { s ->
@@ -50,7 +50,7 @@ fun hour(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefaul
     LaunchedEffect(t.key, app.live.edition) { while (true) { on = app.live.now(t); delay(on?.let { (it.stop - System.currentTimeMillis()).coerceIn(20_000, 600_000) } ?: 600_000) } }
     val name = ChannelName.tidy(t.name)
     Column(modifier) {
-        Press(key, onClick, Modifier.fillMaxWidth().aspectRatio(16f / 9), onLong, first, round = 6.dp, grow = 1.06f, ring = true, label = listOfNotNull(name, on?.name).joinToString(", "), onFocus = onFocus) { Logo(t, Modifier.fillMaxSize()) }
+        Press(key, onClick, Modifier.fillMaxWidth().aspectRatio(16f / 9), onLong, first, round = 9.dp, grow = 1.04f, ring = true, label = listOfNotNull(name, on?.name).joinToString(", "), onFocus = onFocus) { Logo(t, Modifier.fillMaxSize()) }
         Spacer(Modifier.height(8.dp))
         T(name.raw, size = 14, lines = 1)
         T((on?.name ?: ChannelName.quality(t.name)).raw, size = 13, color = C.dust, lines = 1)
@@ -76,8 +76,8 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         failed = false
         try {
             got = when {
-                list != null -> live.playlist(list).let { p -> withContext(Dispatchers.Default) { val w = find.lowercase().split(' ').filter { it.isNotEmpty() }; Found(p.stations.map { it.title }.filter { t -> (group.isEmpty() || group in t.genres) && t.name.lowercase().let { n -> w.all { it in n } } }, p.groups) } }
-                cat != null -> { val had = got?.list?.takeIf { page > 0 }.orEmpty(); val more = app.addons.page(cat, group, if (cat.search) find else "", had.size); val all = (had + more).distinctBy { it.key }; done = !cat.skip || all.size == had.size; Found(if (cat.search) all else all.filter { find.isEmpty() || it.name.contains(find, true) }, cat.genres) }
+                list != null -> live.playlist(list).let { p -> withContext(Dispatchers.Default) { val fits = Hints.having(find); Found(p.stations.map { it.title }.filter { t -> (group.isEmpty() || group in t.genres) && fits(t.name) }, p.groups) } }
+                cat != null -> { val had = got?.list?.takeIf { page > 0 }.orEmpty(); val more = app.addons.page(cat, group, if (cat.search) find else "", had.size); val all = (had + more).distinctBy { it.key }; done = !cat.skip || all.size == had.size; Found(if (cat.search) all else Hints.having(find).let { fits -> all.filter { fits(it.name) } }, cat.genres) }
                 else -> null
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true; done = true }
@@ -96,7 +96,9 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     LaunchedEffect(land, got, shown.firstOrNull()?.key, here) { if (land && here && shown.isNotEmpty() && (got != null || (list == null && cat == null))) { delay(80); land = false; spot.last = (if (timeline && live.guideAt > 0) "row" else "live/") + shown[0].key; spot.claimed = false; spot.tick++ } }
     val title = when (key) { "plans" -> "Recordings"; "mine" -> "Your channels"; "fav" -> "Favourites"; "recent" -> "Watched lately"; else -> (list?.name ?: cat?.name.orEmpty()).raw }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(32.dp, 28.dp, 32.dp, 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val lead = if (Form.phone && key != "plans" && find.isEmpty()) (recent.firstOrNull { r -> app.mayShow(r) && (shown.isEmpty() || shown.any { it.key == r.key }) } ?: shown.firstOrNull()) else null
+        if (lead != null) LiveLead(app, lead) { open(lead) }
+        Bar(Modifier.padding(side, if (lead == null) top(28.dp) else 14.dp, side, 12.dp)) {
             Btn(title, { if (mine == null) pick = "list" }, Modifier.widthIn(max = 300.dp), key = "list", icon = "live", first = true)
             if (groups.isNotEmpty()) Btn(if (group.isEmpty()) "All groups" else group.raw, { pick = "group" }, Modifier.widthIn(max = 200.dp), key = "group")
             if (key != "plans") Btn(if (find.isEmpty()) "Find a channel" else "“$find”", { if (find.isEmpty()) pick = "find" else { find = ""; page = 0 } }, Modifier.widthIn(max = 200.dp), key = "find", icon = "search")
@@ -106,19 +108,23 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         }
         when {
             key == "plans" -> PlansPage(app, nav)
-            shown.isEmpty() && failed -> Notice("Those channels didn't load", "The add-on didn't answer. Try again in a moment, or pick another list.", Modifier.padding(32.dp, 40.dp)) { Btn("Try again", { again++ }) }
-            shown.isEmpty() && find.isNotEmpty() && (got != null || key == "fav" || key == "recent") -> Notice("No channel matches “$find”", "Check the spelling, or look in another list.", Modifier.padding(32.dp, 40.dp))
-            shown.isEmpty() && key == "mine" -> Notice("No channels yet", "A grown-up can add channels here: hold OK on one in their own profile and choose Who can see it.", Modifier.padding(32.dp, 40.dp))
-            shown.isEmpty() && key == "fav" -> Notice(if (live.lists.isEmpty() && cats.isEmpty()) "No channels yet" else "No favourites yet", if (live.lists.isEmpty() && cats.isEmpty()) "Add the address of an M3U channel list, or install a live TV add-on. Channels then appear here." else "Hold OK on a channel and choose Add to favourites.", Modifier.padding(32.dp, 40.dp))
-            shown.isEmpty() && key == "recent" -> Notice("Nothing watched yet", "Channels you watch are listed here.", Modifier.padding(32.dp, 40.dp))
-            shown.isEmpty() && got == null -> Box(Modifier.padding(32.dp, 40.dp)) { Loading() }
-            shown.isEmpty() -> Notice("Nothing here", "Try another group or list.", Modifier.padding(32.dp, 40.dp))
+            shown.isEmpty() && failed -> Notice("Those channels didn't load", "The add-on didn't answer. Try again in a moment, or pick another list.", Modifier.padding(side, 40.dp)) { Btn("Try again", { again++ }) }
+            shown.isEmpty() && find.isNotEmpty() && (got != null || key == "fav" || key == "recent") -> Notice("No channel matches “$find”", "Check the spelling, or look in another list.", Modifier.padding(side, 40.dp))
+            shown.isEmpty() && key == "mine" -> Notice("No channels yet", "A grown-up can add channels here: hold OK on one in their own profile and choose Who can see it.", Modifier.padding(side, 40.dp))
+            shown.isEmpty() && key == "fav" -> Notice(if (live.lists.isEmpty() && cats.isEmpty()) "No channels yet" else "No favourites yet", if (live.lists.isEmpty() && cats.isEmpty()) "Add the address of an M3U channel list, or install a live TV add-on. Channels then appear here." else "Hold OK on a channel and choose Add to favourites.", Modifier.padding(side, 40.dp))
+            shown.isEmpty() && key == "recent" -> Notice("Nothing watched yet", "Channels you watch are listed here.", Modifier.padding(side, 40.dp))
+            shown.isEmpty() && got == null -> Box(Modifier.padding(side, 40.dp)) { Loading() }
+            shown.isEmpty() -> Notice("Nothing here", "Try another group or list.", Modifier.padding(side, 40.dp))
             timeline && live.guideAt > 0 -> Timeline(app, nav, shown, ::open) { menu = it }
+            Form.phone -> { val rows = androidx.compose.foundation.lazy.rememberLazyListState()
+                LaunchedEffect(rows, shown.size, done) { snapshotFlow { rows.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (!done && cat != null && it >= shown.size - 12) { done = true; page++ } } }
+                LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(12.dp, 0.dp, 8.dp, 24.dp)) { items(shown, key = { it.key }) { t -> ChannelRow(app, t, fav.any { it.key == t.key }, { open(t) }) { menu = t } } }
+            }
             else -> {
                 val grid = rememberLazyGridState()
                 LaunchedEffect(grid, shown.size, done) { snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (!done && cat != null && it >= shown.size - 12) { done = true; page++ } } }
                 val keys = remember(shown) { shown.map { "live/${it.key}" } }; Follow(keys); Reach(keys, grid::shows) { grid.scrollToItem(it) }
-                PosterGrid(150.dp, Modifier.fillMaxSize(), grid, gap = 16.dp) {
+                PosterGrid(150.dp, Modifier.fillMaxSize(), grid) {
                     itemsIndexed(shown, key = { _, t -> t.key }) { _, t -> ChannelTile(app, t, "live/${t.key}", { open(t) }, Modifier.fillMaxWidth(), { menu = t }) }
                 }
             }
@@ -137,24 +143,48 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     if (add) AddChannels(app, { add = false }) { l -> reset(); key = l.id; add = false }
 }
 
-/** Three hours of programmes side by side. */
+/** What a channel shows now, and how far that has come. */
+@Composable private fun nowOn(app: App, t: Title): Pair<Programme, Float>? {
+    var on by remember(t.key) { mutableStateOf<Programme?>(null) }; var part by remember(t.key) { mutableFloatStateOf(0f) }
+    LaunchedEffect(t.key, app.live.edition) { while (true) { on = app.live.now(t); on?.let { part = ((System.currentTimeMillis() - it.start).toFloat() / (it.stop - it.start).coerceAtLeast(1)).coerceIn(0f, 1f) }; delay(if (on == null) 600_000 else 30_000) } }
+    return on?.let { it to part }
+}
+/** The channel on top of the phone's page: the last one watched, or the first of the list. */
+@Composable private fun LiveLead(app: App, t: Title, onClick: () -> Unit) { val on = nowOn(app, t)?.first; val name = ChannelName.tidy(t.name)
+    Press("lead", onClick, Modifier.fillMaxWidth(), round = 0.dp, label = name.raw) { Row(Modifier.padding(20.dp, top(28.dp) + 8.dp, 20.dp, 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Logo(t.copy(name = if (t.logo.isEmpty() && t.poster.isEmpty()) t.name else ""), Modifier.size(112.dp, 72.dp).clip(RoundedCornerShape(10.dp)), 8.dp)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) { T((on?.name ?: name).raw, size = 24, weight = FontWeight.Bold, lines = 2); T(if (on != null) "${name.opening} until ${hour(on.stop).raw}" else "Tap to watch", size = 14, weight = FontWeight.Medium, color = C.dust, lines = 1) }
+    } }
+}
+/** A channel in the phone's list. */
+@Composable private fun ChannelRow(app: App, t: Title, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) { val on = nowOn(app, t); val name = ChannelName.tidy(t.name)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Press("live/${t.key}", onClick, Modifier.weight(1f), onLong, round = 14.dp, label = listOfNotNull(name, on?.first?.name).joinToString(", ").raw) { f -> Row(Modifier.padding(8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Logo(t.copy(name = if (t.logo.isEmpty() && t.poster.isEmpty()) t.name else ""), Modifier.size(76.dp, 50.dp).clip(RoundedCornerShape(7.dp)), 6.dp, 12)
+            Column(Modifier.weight(1f)) { T(name.raw, size = 16, weight = FontWeight.SemiBold, color = if (f) C.ink else C.linen, lines = 1); (on?.first?.name ?: ChannelName.quality(t.name)).let { x -> if (x.isNotEmpty()) T(x.raw, size = 14, color = if (f) C.ink else C.dust, lines = 1) }; if (on != null) Played(on.second, Modifier.padding(top = 6.dp)) }
+        } }
+        Disc(if (fav) "starred" else "star", if (fav) "Remove from favourites" else "Add to favourites", { Live.setFavourite(app.settings, t, !fav) }, back = Color.Transparent)
+    }
+}
+
+/** Three hours of programmes side by side, or half of that on a phone. */
 @Composable private fun Timeline(app: App, nav: Nav, list: List<Title>, open: (Title) -> Unit, long: (Title) -> Unit) {
-    val half = 30 * 60_000L; val span = 6 * half; val zone = remember { java.util.TimeZone.getDefault().rawOffset % half }
+    val half = 30 * 60_000L; val cells = if (Form.phone) 3 else 6; val stem = if (Form.phone) 92.dp else 167.dp; val span = cells * half; val zone = remember { java.util.TimeZone.getDefault().rawOffset % half }
     var step by rememberSaveable { mutableIntStateOf(0) }; val clock by produceState(System.currentTimeMillis()) { while (true) { delay(30_000); value = System.currentTimeMillis() } }
-    val from = (clock + zone) / half * half - zone + step * span / 2; val to = from + span
+    val from = (clock + zone) / half * half - zone + step * (span / 2) / half * half; val to = from + span
     var at by remember { mutableStateOf<Pair<Title, Programme>?>(null) }; var info by remember { mutableStateOf<Pair<Title, Programme>?>(null) }
-    val back = app.live.back * 16
-    Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 48.dp)) {
+    val back = app.live.back * 96 / cells
+    Column(Modifier.fillMaxSize().padding(start = side, end = wideSide)) {
         Row(Modifier.fillMaxWidth().height(74.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) { at?.let { (t, p) -> T(p.name.raw, size = 18, weight = FontWeight.SemiBold, lines = 1); T("${hour(p.start)} – ${hour(p.stop)}   ${ChannelName.tidy(t.name)}".raw, size = 14, color = C.dust, lines = 1); T(p.about.raw, size = 13, color = C.dust, lines = 1) } }
-            if (step > -back) Btn("Earlier", { step-- }, icon = if (Lang.rtl) "right" else "left"); if (step < 28) Btn("Later", { step++ }, icon = if (Lang.rtl) "left" else "right")
+            if (step > -back) Btn("Earlier", { step-- }, icon = if (Lang.rtl) "right" else "left"); if (step < 168 / cells) Btn("Later", { step++ }, icon = if (Lang.rtl) "left" else "right")
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Spacer(Modifier.width(170.dp)); for (i in 0 until 6) T(((if (i == 0 && step != 0 && from / 86_400_000 != clock / 86_400_000) day(from) + " " else "") + hour(from + i * half)).raw, Modifier.weight(1f), 13, color = C.dust, lines = 1) }
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Spacer(Modifier.width(stem + 3.dp)); for (i in 0 until cells) T(((if (i == 0 && step != 0 && from / 86_400_000 != clock / 86_400_000) day(from) + " " else "") + hour(from + i * half)).raw, Modifier.weight(1f), 13, color = C.dust, lines = 1) }
         LazyColumn(contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { items(list, key = { it.key }) { t ->
             var ps by remember(t.key, from, app.live.edition) { mutableStateOf<List<Programme>?>(null) }
             LaunchedEffect(t.key, from, app.live.edition) { ps = app.live.programmes(t, from, to) }
             Row(Modifier.fillMaxWidth().height(52.dp).focusGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Press("row${t.key}", { open(t) }, Modifier.width(167.dp).fillMaxHeight(), { long(t) }, back = C.fold) { f -> Row(Modifier.fillMaxSize().padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Logo(t.copy(name = ""), Modifier.size(56.dp, 36.dp).clip(RoundedCornerShape(3.dp)), 4.dp); T(ChannelName.tidy(t.name).raw, size = 13, color = if (f) C.ink else C.linen, lines = 2) } }
+                Press("row${t.key}", { open(t) }, Modifier.width(stem).fillMaxHeight(), { long(t) }, round = 12.dp, back = C.glass) { f -> Row(Modifier.fillMaxSize().padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { if (!Form.phone) Logo(t.copy(name = ""), Modifier.size(56.dp, 36.dp).clip(RoundedCornerShape(5.dp)), 4.dp); T(ChannelName.tidy(t.name).raw, size = 13, color = if (f) C.ink else C.linen, lines = 2) } }
                 val l = ps.orEmpty()
                 if (l.isEmpty()) Box(Modifier.weight(1f).fillMaxHeight().background(C.fold.copy(alpha = .5f), RoundedCornerShape(6.dp)).padding(12.dp), Alignment.CenterStart) { if (ps != null) T("No guide for this channel", size = 13, color = C.dust) }
                 else { var x = from
@@ -162,7 +192,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
                         val a = p.start.coerceIn(x, to); val b = p.stop.coerceIn(a, to)
                         if (a - x > 60_000) Spacer(Modifier.weight((a - x).toFloat()))
                         val on = clock in p.start until p.stop
-                        if (b - a > 60_000) Press("p${t.key}${p.start}", { if (on) open(t) else info = t to p }, Modifier.weight((b - a).toFloat()).fillMaxHeight(), { long(t) }, back = if (on) C.raised else C.fold, onFocus = { at = t to p }) { f -> if (b - a > span / 14) { T(p.name.raw, Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp), 14, color = if (f) C.ink else C.linen, lines = 2) }
+                        if (b - a > 60_000) Press("p${t.key}${p.start}", { if (on) open(t) else info = t to p }, Modifier.weight((b - a).toFloat()).fillMaxHeight(), { long(t) }, round = 8.dp, back = if (on) C.button else C.glass, onFocus = { at = t to p }) { f -> if (b - a > span / 14) { T(p.name.raw, Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp), 14, color = if (f) C.ink else C.linen, lines = 2) }
                             app.plans.of(t, p)?.let { x -> Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { Icon(if (x.record) "rec" else "bell", if (x.record) C.bad else if (f) C.ink else C.linen, 13.dp) } } }
                         x = b
                     }
@@ -171,8 +201,8 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
             }
         } }
     }
-    info?.let { (t, p) -> val since by produceState<Long?>(null, t.key) { value = app.live.since(t) }; val was = p.start < clock && since.let { it != null && p.start > it }; Panel({ info = null }, 480.dp) { T(p.name.raw, size = 20, weight = FontWeight.SemiBold); T("${day(p.start)}, ${hour(p.start)} – ${hour(p.stop)}   ${ChannelName.tidy(t.name)}".raw, Modifier.padding(vertical = 6.dp), 14, color = C.dust); T(p.about.raw, Modifier.padding(bottom = 16.dp), 15, lines = 8); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (was) Btn("Watch this programme", { info = null; nav.go(Route.Tune(t, p)) }, main = true, first = true) else Btn("Close", { info = null }, first = true); Btn("Watch the channel now", { info = null; open(t) }) }
-        if (p.stop > clock) { Spacer(Modifier.height(10.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { PlanButtons(app, t, p) } } } }
+    info?.let { (t, p) -> val since by produceState<Long?>(null, t.key) { value = app.live.since(t) }; val was = p.start < clock && since.let { it != null && p.start > it }; Panel({ info = null }, 480.dp) { T(p.name.raw, size = 20, weight = FontWeight.SemiBold); T("${day(p.start)}, ${hour(p.start)} – ${hour(p.stop)}   ${ChannelName.tidy(t.name)}".raw, Modifier.padding(vertical = 6.dp), 14, color = C.dust); T(p.about.raw, Modifier.padding(bottom = 16.dp), 15, lines = 8); Acts { if (was) Btn("Watch this programme", { info = null; nav.go(Route.Tune(t, p)) }, main = true, first = true) else Btn("Close", { info = null }, first = true); Btn("Watch the channel now", { info = null; open(t) }) }
+        if (p.stop > clock) { Spacer(Modifier.height(10.dp)); FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { PlanButtons(app, t, p) } } } }
 }
 
 @Composable fun ChannelMenu(app: App, nav: Nav, t: Title, line: List<Title>, whole: Item? = null, onClose: () -> Unit) {
@@ -182,9 +212,9 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     var kids by remember { mutableStateOf(false) }; if (kids) { Step({ kids = false }) { KidsPick(app, t, onClose) }; return }
     var one by remember { mutableStateOf<Programme?>(null) }; var long by remember { mutableStateOf(false) }
     one?.let { p -> val now = System.currentTimeMillis(); Step({ one = null }) { Panel({ one = null }, 480.dp) { T(p.name.raw, size = 20, weight = FontWeight.SemiBold); T("${day(p.start)}, ${hour(p.start)} – ${hour(p.stop)}   ${ChannelName.tidy(t.name)}".raw, Modifier.padding(vertical = 6.dp), 14, color = C.dust); T(p.about.raw, Modifier.padding(bottom = 16.dp), 15, lines = 8)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(if (now in p.start until p.stop) "Watch" else "Close", { one = null; if (now in p.start until p.stop) { onClose(); app.live.line = line; nav.open(t) } }, main = true, first = true); PlanButtons(app, t, p) } } }; return }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { Btn(if (now in p.start until p.stop) "Watch" else "Close", { one = null; if (now in p.start until p.stop) { onClose(); app.live.line = line; nav.open(t) } }, main = true, first = true); PlanButtons(app, t, p) } } }; return }
     // Without a guide there's no end to go by.
-    if (long) { Step({ long = false }) { Pick("Record for how long?", listOfNotNull(on?.let { x -> Item("Until ${hour(x.stop).raw}", note = x.name.raw) { app.plans.add(t, x, true); onClose() } }) + listOf(30, 60, 90, 120, 180, 240).map { m -> Item(span(m * 60L)) { val now = System.currentTimeMillis(); app.plans.add(t, Programme(now, now + m * 60_000L, on?.name ?: ChannelName.tidy(t.name), ""), true); onClose() } }, { long = false }, "Many TV providers allow one stream at a time. Then watching another channel stops the recording.") }; return }
+    if (long) { Step({ long = false }) { Pick("Record for how long?", listOfNotNull(on?.let { x -> Item("Until ${hour(x.stop).raw}", note = x.name.raw) { app.plans.add(t, x, true); onClose() } }) + listOf(30, 60, 90, 120, 180, 240).map { m -> Item(span(m * 60L)) { val now = System.currentTimeMillis(); app.plans.add(t, Programme(now, now + m * 60_000L, on?.name ?: ChannelName.tidy(t.name), ""), true, 0); onClose() } }, { long = false }, "Many TV providers allow one stream at a time. Then watching another channel stops the recording.") }; return }
     fun again(p: Programme) { onClose(); nav.go(Route.Tune(t, p)) }
     val l = today; val b = before
     if (b != null) Step({ before = null }) { Pick(ChannelName.tidy(t.name).raw, b.map { p -> Item(p.name.raw, false, "${day(p.start)}, ${hour(p.start)}   ${p.about}".raw) { again(p) } }, onClose, if (b.isEmpty()) "The guide has nothing for this channel." else "Programmes that have already been on. Choose one to watch it.", keep = true) }
@@ -214,7 +244,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         else Field(url, { url = it }, "https://…/channels.m3u", ::go, first = true)
         T(if (busy) "Reading the list" else bad, Modifier.padding(vertical = 8.dp), 14, color = if (busy) C.dust else C.bad)
         PhoneCode(app) { if (it is FromPhone.Channels) onAdded(it.list) }
-        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(if (account) "Sign in" else "Add channels", ::go, main = true, key = "go"); Btn(if (account) "Use a list's address" else "Use a provider account", { account = !account; url = ""; bad = "" }, key = "kind"); Btn("Cancel", onClose) }
+        Acts(Modifier.padding(top = 16.dp)) { Btn(if (account) "Sign in" else "Add channels", ::go, main = true, key = "go"); Btn(if (account) "Use a list's address" else "Use a provider account", { account = !account; url = ""; bad = "" }, key = "kind"); Btn("Cancel", onClose) }
     } }
 }
 
@@ -229,9 +259,9 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
         Live.watched(app.settings, t); sent = true
         if (app.settings.player(r.title) in setOf("in", "vlc")) nav.swap(Route.Play(r)) else start(r)
     }
-    Arrive { Box(Modifier.fillMaxSize().padding(48.dp), Alignment.CenterStart) {
+    Arrive { Box(Modifier.fillMaxSize().padding(wideSide), Alignment.CenterStart) {
         if (bad.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) { Logo(t, Modifier.size(158.dp, 89.dp).clip(RoundedCornerShape(6.dp))); Column { T(ChannelName.tidy(t.name).raw, size = 26, weight = FontWeight.Bold); T("Finding the channel", color = C.dust) }; Spinner(24.dp) }
-        else Notice("This channel isn't available", bad) { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Try again", { again++ }, main = true, first = true); Btn("Go back", { nav.back() }) } }
+        else Notice("This channel isn't available", bad) { Acts { Btn("Try again", { again++ }, main = true, first = true); Btn("Go back", { nav.back() }) } }
     } }
 }
 
@@ -239,7 +269,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
 fun LazyListScope.livePage(app: App, note: String, line: @Composable (String, String, String, String, () -> Unit) -> Unit, add: () -> Unit, addGuide: () -> Unit, sel: (Any) -> Unit) {
     val live = app.live
     item { T("Channel lists and guides are shared by all profiles. Channels from add-ons appear in Live TV by themselves.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
-    item { Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Add channels", add, Modifier.head(), icon = "plus"); Btn("Add a guide", addGuide, icon = "plus") } }
+    item { Acts(Modifier.padding(bottom = 8.dp)) { Btn("Add channels", add, Modifier.head(), icon = "plus"); Btn("Add a guide", addGuide, icon = "plus") } }
     if (note.isNotEmpty() || live.status.isNotEmpty()) item { T(note.ifEmpty { live.status }, Modifier.padding(8.dp).spoken(), color = C.dust) }
     items(live.lists.toList(), key = { it.id }) { l -> line("cl${l.id}", l.name.raw, (if (l.url.isEmpty()) "Sent from a phone" else hostOf(l.url)).raw, "${l.count} channels") { sel(l) } }
     items(live.guides.toList(), key = { it }) { g -> line("cg$g", "Programme guide", hostOf(g).raw, if (live.guideAt > 0) "Read ${day(live.guideAt)}" else "") { sel(g) } }

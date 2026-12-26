@@ -105,7 +105,7 @@ private fun at(m: Int) = "%d:%02d".format(m / 60, m % 60)
 @Composable fun KidsDone(app: App, p: Profile, left: Left) {
     var ask by remember { mutableStateOf("") }; var by by remember { mutableStateOf<Profile?>(null) }; val grown = app.profiles.list.filter { !it.limited }; val used = remember { app.clock?.used() ?: 0 }
     BackHandler { }
-    Column(Modifier.fillMaxSize().padding(48.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().padding(wideSide), Arrangement.Center, Alignment.CenterHorizontally) {
         Avatar(p, 96.dp); Spacer(Modifier.height(22.dp))
         T(when (left.why) { "bed" -> "Time for bed"; "wake" -> "It's still early"; else -> "That's all for today" }, size = 34, weight = FontWeight.Bold)
         T(when (left.why) { "wake" -> "You can watch from ${at(p.kid.wake)}."; "bed" -> "Good night, ${p.name.raw}. Your place is saved."; else -> "You've watched ${span(used)} today. Your place is saved." }, Modifier.padding(top = 8.dp, bottom = 26.dp).spoken(), 18, color = C.dust, center = true)
@@ -153,7 +153,7 @@ val faces = listOf("🦊", "🐼", "🦁", "🐸", "🐯", "🐰", "🐨", "🐵
     fun onOff(b: Boolean) = if (b) "On" else "Off"
     val list = rememberLazyListState()
     BackHandler { onBack() }
-    LazyColumn(state = list, contentPadding = PaddingValues(16.dp, 28.dp, 48.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    LazyColumn(state = list, contentPadding = inPage(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Avatar(p, 52.dp); Column(Modifier.weight(1f)) {
             T(p.name.raw, size = 24, weight = FontWeight.Bold); val left = remember(k, round) { time.left(k) }; val used = remember(round) { time.used() }
             T(if (left == null) "Watched ${span(used)} today" else "Watched ${span(used)} today, ${span(left.seconds)} left", size = 14, color = C.dust) } } }

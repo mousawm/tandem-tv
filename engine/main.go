@@ -39,7 +39,7 @@ type engine struct {
 	up     *rate.Limiter
 	down   *rate.Limiter
 	downKB atomic.Int64 // the download limit from Settings
-	used atomic.Int64 // bytes a second the player reads, over about the last 20 seconds
+	used   atomic.Int64 // bytes a second the player reads, over about the last 20 seconds
 	mu     sync.Mutex
 	items  map[metainfo.Hash]*item
 	lan    *lanDoor
@@ -71,6 +71,10 @@ var fallbackTrackers = [][]string{{
 }}
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "-shared" {
+		sharedMain()
+		return
+	}
 	dir := flag.String("dir", "", "buffer directory")
 	bufferMB := flag.Int64("buffer", 1024, "buffer size in MB")
 	memory := flag.Bool("memory", false, "keep the buffer in memory")

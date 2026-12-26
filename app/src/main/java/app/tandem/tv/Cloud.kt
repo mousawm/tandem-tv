@@ -101,6 +101,14 @@ object Updates {
         return u.takeIf { newer(it.version, BuildConfig.VERSION_NAME) }
     }
 
+    /** Android wants each app that installs others allowed once. */
+    fun may(c: android.content.Context) = android.os.Build.VERSION.SDK_INT < 26 || c.packageManager.canRequestPackageInstalls()
+    /** Where that's done, or null on a TV that doesn't say. */
+    fun gate(c: android.content.Context): Intent? = if (android.os.Build.VERSION.SDK_INT < 26) null else listOf(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${c.packageName}")), Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES), Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)).firstOrNull { it.resolveActivity(c.packageManager) != null }
+    /** Android closes the app when it's allowed, so opening it again within a quarter of an hour goes on with the update. */
+    fun later(app: App) = app.settings.put("update.go", System.currentTimeMillis().toString())
+    fun wanted(app: App): Boolean { val at = app.settings.raw("update.go")?.toLongOrNull() ?: return false; app.settings.put("update.go", null); return may(app) && System.currentTimeMillis() - at in 0..15 * 60_000L }
+
     /** Fetches it and hands it to Android, which asks the person and refuses anything not signed like this app. */
     suspend fun install(app: App, u: Update, onPart: (Float) -> Unit) = withContext(Dispatchers.IO) {
         val f = File(app.cacheDir, "update.apk")

@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -31,7 +34,7 @@ sealed interface Route {
     data object Main : Route
     data class Details(val title: Title, /** The episode it was opened for, when a link named one. */ val video: String = "") : Route
     data class Tune(val title: Title, /** A programme that has already started, when not what's on now. */ val past: Programme? = null) : Route
-    data class Sources(val title: Title, val episode: Episode?, val video: String) : Route
+    data class Sources(val title: Title, val episode: Episode?, val video: String, /** From the beginning, whatever was seen of it. */ val over: Boolean = false, /** Shows the list, even when the best one would start by itself. */ val choose: Boolean = false, val on: Device? = null, /** Goes on where it stopped without asking, since that's what the button said. */ val sure: Boolean = false) : Route
     class Files(val magnet: String, val data: ByteArray?, val name: String) : Route
     class Play(val request: PlayRequest) : Route
     class Remote(val request: PlayRequest) : Route
@@ -54,6 +57,8 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     val rows = HashMap<String, List<Title>>()
     /** The title Home is about, and the line under its name. */
     var hero by mutableStateOf<Title?>(null); var sub by mutableStateOf("")
+    /** On a phone: the colour Home has taken from its picture, and how often Home was tapped while it was open already. */
+    var paint by mutableStateOf<androidx.compose.ui.graphics.Color?>(null); var again by mutableIntStateOf(0)
     /** What the search page offered last, and for which words, so coming back finds it there. */
     var hints by mutableStateOf<List<Title>>(emptyList()); var hinted = ""
     /** The calendar's episodes and whose they are, so coming back from one finds the same list. */
@@ -86,8 +91,12 @@ class MainActivity : ComponentActivity() {
     private val nav = Nav()
     private var pending by mutableStateOf<Intent?>(null)
 
+    /** A TV always lies on its side. A phone is held upright, except while something plays. */
+    fun turn(playing: Boolean) { requestedOrientation = if (!Form.phone) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else if (playing) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        WindowInsetsControllerCompat(window, window.decorView).apply { if (Form.phone && !playing) show(WindowInsetsCompat.Type.systemBars()) else hide(WindowInsetsCompat.Type.systemBars()) } }
+
     override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+        super.onCreate(state); Form.read(this, app.settings[P.layout]); turn(false)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
         if (state == null) pending = intent
@@ -132,6 +141,8 @@ object Pip {
     // Reading the profile here redraws everything in its colours and language when someone else starts watching.
     val who = app.profile; val look = app.settings[P.theme]; remember(who?.id) { who }; remember(look) { C.theme = C.themes.getValue(look); look }
     val accent = C.accents.getValue(app.settings[P.accent])
+    val context = androidx.compose.ui.platform.LocalContext.current; val shape = app.settings[P.layout]; val playing = nav.top.route.let { it is Route.Play || it is Route.Trailer }
+    LaunchedEffect(shape, playing) { Form.read(context, shape); (context as? MainActivity)?.turn(playing) }
     val holder = rememberSaveableStateHolder(); val stage = remember { Stage() }; val veil = remember { Veil() }
     var message by remember { mutableStateOf<Pair<String, String>?>(null) }
     val install = installer(app) { a, e -> if (a != null) message = "Add-on installed" to a.name.raw else if (e.isNotEmpty()) message = "Couldn't install the add-on" to e }
@@ -182,8 +193,10 @@ object Pip {
             }
             // The player has a place of its own above the pages, so it goes on undisturbed while it moves to the corner and back.
             nav.playing?.let { x -> key(x.id) { val tiny = x === nav.corner; val r = x.route as Route.Play; CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-                Box(if (tiny && !app.pip) Modifier.align(Alignment.BottomEnd).padding(28.dp).width(272.dp).height(153.dp).background(androidx.compose.ui.graphics.Color.Black).border(1.dp, C.raised) else Modifier.fillMaxSize()) {
-                    PlayerScreen(app, r.request, { n -> if (nav.corner === x) nav.corner = Screen(Route.Play(n)) else nav.swap(Route.Play(n)) }, { app.sleepAfter = false; if (nav.corner === x) nav.corner = null else nav.back() }, tiny || app.pip) { nav.shrink() }
+                Box(if (tiny && !app.pip) Modifier.align(Alignment.BottomEnd).then(if (Form.phone) Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(16.dp, 76.dp).width(208.dp).height(117.dp) else Modifier.padding(28.dp).width(272.dp).height(153.dp)).background(androidx.compose.ui.graphics.Color.Black).border(1.dp, C.raised) else Modifier.fillMaxSize()) {
+                    PlayerScreen(app, r.request, { n -> if (nav.corner === x) nav.corner = Screen(Route.Play(n)) else nav.swap(Route.Play(n)) }, { app.sleepAfter = false; if (nav.corner === x) nav.corner = null else nav.back() }, tiny || app.pip, { q, d -> nav.corner = null; if (nav.top === x) nav.swap(Route.Remote(q.copy(on = d))) else nav.go(Route.Remote(q.copy(on = d))) }) { nav.shrink() }
+                    // A finger brings it back to the whole screen, or puts it away.
+                    if (tiny && !app.pip && !Form.tv) { Press("grow", { nav.grow() }, Modifier.fillMaxSize(), round = 0.dp, label = "Full screen") {}; Disc("close", "Stop", { nav.corner = null }, Modifier.align(Alignment.TopEnd).padding(4.dp), 32.dp) }
                 }
             } } }
             var soon by remember { mutableStateOf(false) }; val near = left != null && left.seconds in 1..300

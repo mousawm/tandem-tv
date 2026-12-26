@@ -18,6 +18,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -67,7 +69,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-@Composable fun PlayerScreen(app: App, request: PlayRequest, onNext: (PlayRequest) -> Unit, onExit: () -> Unit, /** Only the picture, in a corner: no controls, no choices. */ tiny: Boolean = false, onShrink: () -> Unit = {}) {
+@Composable fun PlayerScreen(app: App, request: PlayRequest, onNext: (PlayRequest) -> Unit, onExit: () -> Unit, /** Only the picture, in a corner: no controls, no choices. */ tiny: Boolean = false, onCast: ((PlayRequest, Device) -> Unit)? = null, onShrink: () -> Unit = {}) {
     val context = LocalContext.current
     val s = app.settings
     val scope = rememberCoroutineScope()
@@ -446,11 +448,13 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
         }
         second?.let { x -> AndroidView({ c -> androidx.media3.ui.SubtitleView(c) }, Modifier.fillMaxSize()) { v -> Players.style(v, s); v.setCues(x.at(pos - topShift).map(Players::atTop)) } }
         if (topCues.isNotEmpty()) AndroidView({ c -> androidx.media3.ui.SubtitleView(c) }, Modifier.fillMaxSize()) { v -> Players.style(v, s); v.setCues(topCues.map(Players::atTop)) }
+        // For a finger: once shows the controls or puts them away, twice at a side goes back or on.
+        if (!Form.tv && !tiny) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onDoubleTap = { o -> nudge(if (o.x < size.width / 2) -1 else 1, 0) }) { if (sleepy) stay() else { controls = !controls; touched = System.currentTimeMillis() } } })
         when {
             tiny -> if (error != null || !began || buffering) T(if (error != null) "This didn't play" else "Loading", Modifier.align(Alignment.Center).background(Color(0xB0000000), RoundedCornerShape(6.dp)).padding(10.dp, 6.dp), 13)
             error != null -> Reading { Box(Modifier.fillMaxSize().background(C.curtain).padding(48.dp), Alignment.CenterStart) { FocusScope { Notice("This didn't play", error!!) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Btn("Choose another source", onExit, main = true, first = true)
+                Acts {
+                    Btn("Choose another source", { Chosen.list = true; onExit() }, main = true, first = true)
                     Btn("Try again", { tried.clear(); error = null; val again = source; source = again.copy(order = again.order + 1_000_000) })
                 }
             } } } }
@@ -459,8 +463,8 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
                 if (buffering) Column(Modifier.align(Alignment.Center).rise(0.dp).background(Color(0xB0000000), RoundedCornerShape(8.dp)).padding(22.dp, 16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                     Spinner(28.dp); T("Buffering", size = 18, weight = FontWeight.SemiBold); swarm?.let { T(speedLine(it), size = 14, color = C.dust) }
                 }
-                androidx.compose.animation.AnimatedVisibility(controls || scrub != null, enter = androidx.compose.animation.fadeIn(Motion.of(260)), exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240))) { Box(Modifier.fillMaxSize()) { Controls(request, live, scrub ?: pos, dur, ahead, playing || buffering && player?.playWhenReady == true, onBar, onControls, swarm.takeIf { opened?.hash?.isNotEmpty() == true }, next != null, scrub != null, ::nudge, ::toggle, { goNext() }, picture, if (live) on else null, line.size > 1, { panel = it }) } }
-                if (segment != null && !offer && s[P.skipIntro] == "button") Box(Modifier.align(Alignment.BottomEnd).padding(48.dp, if (controls || scrub != null) 170.dp else 40.dp)) { if (controls) Btn(segment.name, ::skip, key = "skip", icon = "next", main = true) else Row(Modifier.rise().background(C.linen, RoundedCornerShape(6.dp)).padding(18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon("next", C.ink, 18.dp); T(segment.name, weight = FontWeight.Medium, color = C.ink) } }
+                androidx.compose.animation.AnimatedVisibility(controls || scrub != null, enter = androidx.compose.animation.fadeIn(Motion.of(260)), exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240))) { Box(Modifier.fillMaxSize()) { if (!Form.tv) TouchControls(request, live, scrub ?: pos, dur, ahead, playing || buffering && player?.playWhenReady == true, s.int(P.seekBack), s.int(P.seekStep), next != null, line.size > 1, if (live) on else null, picture?.asImageBitmap(), { if (s[P.cornerBack] && began) onShrink() else onExit() }, { nudge(it, 0) }, ::toggle, { t -> onBar = true; scrub = t.coerceIn(0, (dur - 2000).coerceAtLeast(0)); controls = true; touched = System.currentTimeMillis() }, { goNext() }, if (onCast != null && !live) ({ panel = "cast" }) else null, { panel = it }) else Controls(request, live, scrub ?: pos, dur, ahead, playing || buffering && player?.playWhenReady == true, onBar, onControls, swarm.takeIf { opened?.hash?.isNotEmpty() == true }, next != null, scrub != null, ::nudge, ::toggle, { goNext() }, picture, if (live) on else null, line.size > 1, { panel = it }) } }
+                if (segment != null && !offer && s[P.skipIntro] == "button") Box(Modifier.align(Alignment.BottomEnd).padding(48.dp, if (controls || scrub != null) 170.dp else 40.dp)) { if (controls || !Form.tv) Btn(segment.name, ::skip, key = "skip", icon = "next", main = true) else Row(Modifier.rise().background(C.linen, RoundedCornerShape(6.dp)).padding(18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon("next", C.ink, 18.dp); T(segment.name, weight = FontWeight.Medium, color = C.ink) } }
                 if (slow && !offer) FocusScope { Row(Modifier.align(Alignment.BottomEnd).rise(24.dp, 420).padding(48.dp, if (controls) 170.dp else 40.dp).background(C.fold, RoundedCornerShape(10.dp)).padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     T("This source keeps stopping", Modifier.widthIn(max = 260.dp), weight = FontWeight.SemiBold); Btn("Try another", ::swapSlow, main = true, first = true); Btn("Keep it", { slow = false })
                 } }
@@ -503,7 +507,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             Panel(::close, 560.dp) {
                 T("Use your own file", size = 20, weight = FontWeight.SemiBold); T("Send a subtitle file from your phone, or open one from this TV or a USB drive.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust)
                 PhoneCode(app, subs = true) { r -> if (r is FromPhone.Subs) scope.launch { take(r.name, r.data) } }
-                Spacer(Modifier.height(14.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Find a file on this TV", find, first = true); Btn("Cancel", ::close) }
+                Spacer(Modifier.height(14.dp)); Acts { Btn("Find a file on this TV", find, first = true); Btn("Cancel", ::close) }
             }
         }
         "subs2" -> { val l = s[P.subTwo]; Pick("Second subtitles", buildList {
@@ -514,6 +518,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             found.filter { lang2(it.lang) == l }.take(10).forEach { x -> add(Item(labelOf(x).raw, second?.label == labelOf(x), "${langName(x.lang)}, ${x.from.raw}") { scope.launch { loadSecond(labelOf(x), x.url, x.lang) } }) }
             if (found.isNotEmpty()) add(Item(if (l.isEmpty()) "From your add-ons" else "Other languages", note = "Choose a language") { panel = "subs2 far" })
         }, ::close, if (vlc != null && inside().isNotEmpty()) "Shown at the top of the picture. Tracks inside the video need ExoPlayer." else "Shown at the top of the picture.") }
+        "cast" -> DevicePick(app, ::close) { d -> panel = ""; onCast?.invoke(request.copy(source = source, from = -1), d) }
         "channels" -> { val now = line.indexOfFirst { it.key == request.title.key }; Pick("Channels", line.drop((now - 100).coerceAtLeast(0)).take(300).map { t -> Item(ChannelName.tidy(t.name).raw, t.key == request.title.key) { if (t.key != request.title.key) tune(t) } }, ::close) }
         "audio" -> Pick("Audio", tracks.groups.filter { it.type == M.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { i -> val f = g.getTrackFormat(i)
             Item(listOfNotNull(langName(f.language ?: ""), f.label).joinToString(", "), g.isTrackSelected(i), listOf(f.sampleMimeType?.substringAfter('/')?.uppercase().orEmpty(), when (f.channelCount) { 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "" }, if (g.isTrackSupported(i)) "" else "not supported on this TV").filter { it.isNotEmpty() }.joinToString(", ")) {
@@ -566,7 +571,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
 
 /** The menu each of the player's menus is opened from. */
 private fun above(panel: String): String? = when (panel) {
-    "", "subs", "subs all", "audio", "more", "channels" -> null
+    "", "subs", "subs all", "audio", "more", "channels", "cast" -> null
     "subs2", "subs far", "subs own" -> "subs"; "subs2 far" -> "subs2"
     else -> if (" in " in panel) (if (panel.startsWith("subs2")) "subs2 far" else "subs far") else "more"
 }

@@ -240,6 +240,8 @@ class Live(private val app: Context, private val net: () -> Net, private val add
     /** How many days back anything can be watched. The guide goes back no further than a week. */
     val back get() = (lists.maxOfOrNull { it.days } ?: 0).coerceAtMost(7)
 
+    /** Called when there's a new guide. */
+    var onGuide: () -> Unit = {}
     suspend fun refreshGuide() = gate.withLock {
         val clock = System.currentTimeMillis(); val from = clock - maxOf(2 * 3600_000L, back * 24 * 3600_000L); val to = clock + 48 * 3600_000L; val all = guides.toList(); status = "Reading the guide"
         val bad = mutableListOf<String>()
@@ -250,7 +252,7 @@ class Live(private val app: Context, private val net: () -> Net, private val add
                 }
             } catch (e: Exception) { bad += e.message ?: "It couldn't be read"; Log.add("Guide", "${runCatching { java.net.URI(u).host }.getOrNull()}: ${e.message}") }
         } } } }.onFailure { if (it is CancellationException) { status = ""; throw it }; Log.add("Guide", "${it.message}") }.getOrDefault(0)
-        if (n > 0 || all.isEmpty()) { guideAt = if (all.isEmpty()) 0 else System.currentTimeMillis(); edition++; save() }
+        if (n > 0 || all.isEmpty()) { guideAt = if (all.isEmpty()) 0 else System.currentTimeMillis(); edition++; save(); onGuide() }
         status = when { bad.isNotEmpty() -> "The guide didn't load. ${bad.first()}"; n == 0 && all.isNotEmpty() -> "The guide has nothing for today."; else -> "" }
     }
 
@@ -296,7 +298,7 @@ class Live(private val app: Context, private val net: () -> Net, private val add
     }
 
     /** Channels in every list whose name contains the words. */
-    suspend fun search(q: String): List<Title> { val w = q.lowercase().split(' ').filter { it.isNotEmpty() }; return lists.toList().flatMap { l -> playlist(l).stations }.filter { s -> s.title.name.lowercase().let { n -> w.all { it in n } } }.map { it.title }.distinctBy { ChannelName.key(it.name) }.take(40) }
+    suspend fun search(q: String): List<Title> { val fits = Hints.having(q); return lists.toList().flatMap { l -> playlist(l).stations }.filter { fits(it.title.name) }.map { it.title }.distinctBy { ChannelName.key(it.name) }.take(40) }
 
     companion object {
         private fun titles(s: Settings, k: String) = runCatching { JSONArray(s.raw(k) ?: "[]").objects().map { Title.of(it) } }.getOrDefault(emptyList())

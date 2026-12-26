@@ -10,9 +10,10 @@ Tandem has no films of its own and comes with no add-ons that provide any. Only 
 - Works with Stremio add-ons, M3U channel lists and XMLTV guides
 - Plays with ExoPlayer or VLC inside the app, or hands over to Kodi and other players
 - Finds subtitles and can match them to the voices
-- Records live TV and reminds you of programmes
+- Records live TV to the TV, a USB drive, a shared folder or Nextcloud, and reminds you of programmes
 - Has profiles with a PIN, and children's profiles with ages, time limits and bedtimes
 - Keeps in step with Trakt, Simkl and MyAnimeList
+- Works on phones as well, with a layout of its own
 - Speaks English, Arabic, German, Spanish, French and Turkish
 
 ## Install it
@@ -52,4 +53,4 @@ To sign it with your own key, put a `keystore.properties` file with `file`, `pas
 
 Tandem is free software under the [GNU General Public License, version 3](LICENSE). It comes without any warranty.
 
-It's built on [anacrolix/torrent](https://github.com/anacrolix/torrent) (MPL 2.0), [AndroidX Media3](https://github.com/androidx/media) (Apache 2.0), [Jellyfin's FFmpeg decoder](https://github.com/jellyfin/jellyfin-androidx-media) (GPL 3.0), [libVLC](https://code.videolan.org/videolan/vlc-android) (LGPL 2.1), OkHttp and Coil (Apache 2.0), ZXing (Apache 2.0) and NanoHTTPD (BSD). Age ratings come from Wikidata (CC0).
+It's built on [anacrolix/torrent](https://github.com/anacrolix/torrent) (MPL 2.0), [AndroidX Media3](https://github.com/androidx/media) (Apache 2.0), [Jellyfin's FFmpeg decoder](https://github.com/jellyfin/jellyfin-androidx-media) (GPL 3.0), [libVLC](https://code.videolan.org/videolan/vlc-android) (LGPL 2.1), OkHttp and Coil (Apache 2.0), ZXing (Apache 2.0), NanoHTTPD (BSD) and [go-smb2](https://github.com/hirochachacha/go-smb2) (BSD). Age ratings come from Wikidata (CC0).

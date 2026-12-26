@@ -72,6 +72,7 @@ fun Nav.follow(app: App, l: Link): Boolean {
 
 /** Where an add-on's own options are, as a code for the phone. `anyway` installs it as it is. */
 @Composable fun SetupPanel(a: Addon, onClose: () -> Unit, anyway: (() -> Unit)? = null) { val cancel = leaving(onClose); Panel(onClose, 600.dp, name = "Set up ${a.name.raw}") {
+    if (!Form.tv) { val context = androidx.compose.ui.platform.LocalContext.current; T("Set up ${a.name.raw}", size = 20, weight = FontWeight.SemiBold, lines = 2); T("Its options are on a page of its own. Fill them in there and choose Install, which brings you back here.", Modifier.padding(top = 6.dp, bottom = 18.dp), color = C.dust); Acts { Btn("Open the page", { onClose(); runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(a.setup))) } }, main = true, first = true); if (anyway != null) Btn("Install it anyway", { onClose(); anyway() }); Btn("Close", cancel) }; return@Panel }
     T(if (anyway != null) "${a.name.opening} needs setting up first" else "Set up ${a.name.raw}", size = 20, weight = FontWeight.SemiBold, lines = 2)
     Row(Modifier.padding(top = 14.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
         Qr(a.setup, 170.dp)
@@ -80,7 +81,7 @@ fun Nav.follow(app: App, l: Link): Boolean {
             T(a.setup.removePrefix("https://").raw, size = 13, color = C.dust, lines = 2)
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Close", cancel, main = true, first = true); if (anyway != null) Btn("Install it anyway", { onClose(); anyway() }) }
+    Acts { Btn("Close", cancel, main = true, first = true); if (anyway != null) Btn("Install it anyway", { onClose(); anyway() }) }
 } }
 
 /** What an add-on brings, in the words the app uses for it. */
@@ -97,18 +98,18 @@ fun gives(a: Addon): List<String> = listOf("catalog" to "Catalogues", "meta" to 
     val shown = remember(all, words) { all.orEmpty().filter { a -> val t = "${a.name} ${a.about}".lowercase(); words.all { it in t } } }
     val seat = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
-        T("Find add-ons", Modifier.padding(48.dp, 36.dp, 48.dp, 10.dp), 26, FontWeight.Bold, lines = 1)
+        PageHead("Find add-ons") { nav.back() }
         // Coming up from the list lands on the button, since choosing the text field brings up the TV's keyboard.
-        Row(Modifier.padding(48.dp, 0.dp, 48.dp, 10.dp).focusProperties { onEnter = { runCatching { seat.requestFocus() } } }.focusGroup(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.padding(wideSide, 0.dp, wideSide, 10.dp).focusProperties { onEnter = { runCatching { seat.requestFocus() } } }.focusGroup(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Btn(list?.name.orEmpty(), { pick = true }, Modifier.focusRequester(seat), key = "list", first = true)
             Field(r.text, { r.text = it; note = "" }, "Search in this list", {}, Modifier.weight(1f))
         }
-        T(when { note.isNotEmpty() -> note; all == null -> ""; shown.size == 1 -> "1 add-on"; else -> "${shown.size} add-ons" }, Modifier.padding(48.dp, 0.dp, 48.dp, 8.dp).spoken(), 14, color = C.dust, lines = 2)
+        T(when { note.isNotEmpty() -> note; all == null -> ""; shown.size == 1 -> "1 add-on"; else -> "${shown.size} add-ons" }, Modifier.padding(wideSide, 0.dp, wideSide, 8.dp).spoken(), 14, color = C.dust, lines = 2)
         when {
-            failed -> Notice("That list didn't load", "The add-on didn't answer. Try again in a moment.", Modifier.padding(48.dp, 12.dp)) { Btn("Try again", { again++ }) }
-            all == null -> Box(Modifier.padding(48.dp, 12.dp)) { Loading() }
-            shown.isEmpty() -> Notice("No matches for “${r.text.trim().raw}”", "Check the spelling, or try fewer words.", Modifier.padding(48.dp, 12.dp))
-            else -> LazyColumn(contentPadding = PaddingValues(48.dp, 0.dp, 48.dp, 40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            failed -> Notice("That list didn't load", "The add-on didn't answer. Try again in a moment.", Modifier.padding(wideSide, 12.dp)) { Btn("Try again", { again++ }) }
+            all == null -> Box(Modifier.padding(wideSide, 12.dp)) { Loading() }
+            shown.isEmpty() -> Notice("No matches for “${r.text.trim().raw}”", "Check the spelling, or try fewer words.", Modifier.padding(wideSide, 12.dp))
+            else -> LazyColumn(contentPadding = PaddingValues(wideSide, 0.dp, wideSide, 40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(shown, key = { it.url }) { a -> Offer(a, app.addons.has(a) != null) { hold = a } }
                 item { T("Add-ons are made by other people, so only install ones you trust. Some may offer films they have no right to. Those marked for adults aren't shown.", Modifier.padding(top = 8.dp), 14, color = C.dust) }
             }
@@ -122,7 +123,7 @@ fun gives(a: Addon): List<String> = listOf("catalog" to "Catalogues", "meta" to 
             if (a.about.isNotEmpty()) T(a.about.raw, Modifier.padding(top = 12.dp), 15, lines = 8)
             gives(a).let { if (it.isNotEmpty()) T("Brings: ${it.joinToString(", ") { x -> tr(x) }.raw}", Modifier.padding(top = 12.dp), 14, color = C.dust) }
             if (a.needsSetup && had == null) T("It needs setting up on your phone before it works.", Modifier.padding(top = 6.dp), 14, color = C.dust)
-            Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Acts(Modifier.padding(top = 18.dp)) {
                 if (had != null) Btn("Remove add-on", { hold = null; remove = had }, main = true, first = true) else if (a.needsSetup) Btn("Set up", { hold = null; setup = a }, main = true, first = true) else Btn("Install add-on", { hold = null; note = "Installing"; install(a.url) }, main = true, first = true)
                 if (a.configurable && !(a.needsSetup && had == null)) Btn("Set up", { hold = null; setup = had ?: a }, key = "setup")
                 Btn("Close", close)
@@ -132,7 +133,7 @@ fun gives(a: Addon): List<String> = listOf("catalog" to "Catalogues", "meta" to 
     remove?.let { a -> Confirm("Remove ${a.name.raw}?", "You can install it again with its address.", "Remove add-on", { remove = null }) { app.addons.remove(a); note = "" } }
 }
 
-@Composable private fun Offer(a: Addon, had: Boolean, onClick: () -> Unit) = Press("get${a.url}", onClick, Modifier.fillMaxWidth(), back = C.fold) { f ->
+@Composable private fun Offer(a: Addon, had: Boolean, onClick: () -> Unit) = Press("get${a.url}", onClick, Modifier.fillMaxWidth(), round = 12.dp, back = C.glass) { f ->
     Row(Modifier.padding(14.dp, 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(C.raised), Alignment.Center) { var bare by remember(a.logo) { mutableStateOf(true) }; if (bare) T(a.name.take(1).uppercase().raw, Modifier.clearAndSetSemantics { }, 18, color = C.dust); if (a.logo.isNotEmpty()) AsyncImage(a.logo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, onSuccess = { bare = false }) }
         Column(Modifier.weight(1f)) { T(a.name.raw, color = if (f) C.ink else C.linen, lines = 1, weight = FontWeight.Medium); if (a.about.isNotEmpty()) T(a.about.replace('\n', ' ').raw, size = 14, color = if (f) C.ink else C.dust, lines = 2) }

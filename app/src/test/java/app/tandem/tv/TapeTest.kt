@@ -62,4 +62,51 @@ class TapeTest {
         assertEquals(1_000_000L - Plans.EARLY, Plans.next(listOf(plan("a", 2_000_000), plan("b", 1_000_000), plan("c", 500_000, "done"), plan("d", 10_000)), 100_000)); assertNull(Plans.next(emptyList(), 0))
         val p = plan("x", 5).copy(file = "f", size = 7, note = "n", place = 3, length = 9); assertEquals(p, Plan.of(org.json.JSONObject(p.json().toString()))); assertTrue(Plans.name(p).startsWith("News at 8 9 ")); assertFalse(Plans.name(p).contains('/'))
     }
+
+    private val ch = Title("tv", "m3u:a:1", "One")
+    private fun on(name: String, start: Long, about: String = "", long: Long = 100) = Programme(start, start + long, name, about)
+    private fun plan(p: Programme, rule: String = "r", state: String = "") = Plan("p${p.start}", ch, p.name, p.about, p.start, p.stop, true, state, rule = rule)
+
+    @Test fun knowsTheSameShow() {
+        val r = Rule("r", ch, "Kitchen S01E02 The soup")
+        for (n in listOf("Kitchen", "KITCHEN S3E11", "New: Kitchen", "Kitchen (Repeat)", "Kitchen Episode 5", "Kitchen: Season 2")) assertTrue(n, r.fits(n)); for (n in listOf("Kitchen Nightmares", "The Kitchen", "")) assertFalse(n, r.fits(n))
+        assertTrue(Rule("r", ch, "باب الحارة الحلقة 5").fits("باب الحاره - الحلقة ٦")); assertFalse(Rule("r", ch, "باب الحارة").fits("باب")); assertTrue(Rule("r", ch, "Masumlar 3. Bölüm").fits("Masumlar 4. Bölüm")); assertFalse(Rule("r", ch, "News 24").fits("News 25"))
+        val full = r.copy(skip = listOf(4, 9), had = listOf("a")); assertEquals(full, Rule.of(org.json.JSONObject(full.json().toString()))); assertEquals("Kitchen", r.title); assertEquals("News 24", r.copy(name = "News 24").title); assertEquals("باب الحارة", r.copy(name = "باب الحارة - الحلقة 5").title)
+    }
+    @Test fun recordsEveryEpisodeOnce() {
+        val r = Rule("r", ch, "Kitchen"); val a = on("Kitchen S1E1", 1000, "Soup"); val b = on("Kitchen S1E2", 2000, "Cake"); val again = on("Kitchen S1E1", 3000, "Soup"); val news = on("News", 1500); val guide = listOf(a, news, b, again)
+        val (add, gone) = r.change(guide, emptyList(), 500); assertEquals(listOf(a, b), add); assertTrue(gone.isEmpty())
+        val have = add.map { plan(it) }; r.change(guide, have, 500).let { (x, y) -> assertTrue(x.isEmpty()); assertTrue(y.isEmpty()) }
+        // Recorded and then deleted: a repeat stays out. Taken off the list: stays off. One that failed gets its repeat.
+        assertEquals(listOf(b), r.copy(had = listOf(Rule.mark(a.name, a.about))).change(guide, emptyList(), 500).first)
+        assertEquals(listOf(b, again), r.copy(skip = listOf(1000)).change(guide, emptyList(), 500).first)
+        assertEquals(listOf(again), r.change(guide, listOf(plan(a, state = "bad"), plan(b)), 1200).first)
+        // Set by hand already, on now, and over.
+        assertEquals(listOf(b), r.change(guide, listOf(plan(a, rule = "")), 500).first); assertEquals(listOf(a, b), r.change(guide, emptyList(), 1050).first); assertEquals(listOf(b, again), r.change(guide, emptyList(), 1100).first)
+        // Without episode numbers every one counts, even with the same description.
+        val n = listOf(on("News", 1000, "The day's news."), on("News", 2000, "The day's news.")); assertEquals(n, Rule("r", ch, "News").change(n, emptyList(), 0).first)
+    }
+    @Test fun followsAProgrammeThatMoves() {
+        val r = Rule("r", ch, "Kitchen"); val old = on("Kitchen", 2000); val moved = on("Kitchen", 2300); val rest = listOf(on("News", 1000, long = 1000), on("Film", 2000, long = 300), moved, on("Late", 2400, long = 900))
+        r.change(rest, listOf(plan(old)), 500).let { (add, gone) -> assertEquals(listOf(moved), add); assertEquals(listOf(2000L), gone.map { it.start }) }
+        val longer = old.copy(stop = 2200); r.change(listOf(rest[0], longer, on("Late", 2200, long = 900)), listOf(plan(old)), 500).let { (add, gone) -> assertEquals(listOf(longer), add); assertEquals(1, gone.size) }
+        // A guide that's empty or doesn't reach that far takes nothing off, and what's running or set by hand is left alone.
+        assertTrue(r.change(emptyList(), listOf(plan(old)), 500).second.isEmpty()); assertTrue(r.change(listOf(rest[0]), listOf(plan(old)), 500).second.isEmpty())
+        assertTrue(r.change(rest, listOf(plan(old, state = "now"), plan(old, rule = "")), 500).second.isEmpty())
+    }
+    @Test fun leavesTimeAround() {
+        val a = plan(on("A", 10_000_000)); assertEquals(9_400_000L, Plans.next(listOf(a), 0, 600_000)); assertEquals(10_000_000 - Plans.EARLY, Plans.next(listOf(a.copy(record = false)), 0, 600_000))
+        assertEquals(-1L, Plan.of(org.json.JSONObject("""{"id":"x","channel":${ch.json()},"start":1,"stop":2}""")).extra); assertEquals(5L, Plan.of(org.json.JSONObject(a.copy(extra = 5).json().toString())).extra)
+        assertEquals("None", extraTime(0)); assertEquals("30 min", extraTime(30 * 60_000)); assertEquals("2 h", extraTime(120 * 60_000))
+    }
+
+    @Test fun `a recording for shared storage waits until it has moved, and is kept that way`() {
+        val p = Plan("1", Title("tv", "m3u:a:1", "One"), "News", "", 10, 20, true, "done", "/x/News.ts", 5, share = "s1")
+        assertTrue(p.waits); assertEquals(p, Plan.of(p.json())); assertFalse(p.copy(there = "News.ts", file = "").waits); assertFalse(p.copy(share = "").waits); assertFalse(p.copy(state = "now").waits)
+        // One from before there was shared storage.
+        val old = Plan.of(p.json().apply { remove("share"); remove("there") }); assertEquals("", old.share); assertFalse(old.waits)
+    }
+    @Test fun `shared storage is the same one with a new password, and another with a new address`() {
+        val s = Share("smb://nas/Video", "me", "a"); assertEquals(s.id, s.copy(pass = "b").id); assertNotEquals(s.id, s.copy(address = "smb://nas/TV").id); assertEquals(s, Share.of(s.json()))
+    }
 }

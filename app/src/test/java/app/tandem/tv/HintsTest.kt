@@ -1,6 +1,6 @@
 package app.tandem.tv
 
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Test
 
 class HintsTest {
@@ -33,5 +33,13 @@ class HintsTest {
         val l = listOf("a", "b", "c", "d")
         assertEquals("c", Focus.after(l, 1, listOf("a", "c", "d"))); assertEquals("c", Focus.after(l, 1, listOf("d", "a", "c"))); assertEquals("c", Focus.after(l, 3, listOf("a", "b", "c")))
         assertEquals(null, Focus.after(l, 0, emptyList())); assertEquals("x", Focus.after(l, 0, listOf("x")))
+    }
+
+    @Test fun findsArabicHoweverItsTyped() {
+        for ((typed, name) in listOf("اخبار" to "قناة الأخبار", "الجزيره" to "الجزيرة HD", "مستشفي" to "مستشفى", "الاسلام" to "الإسلام", "محمد" to "مُحَمَّد", "سؤال" to "سوال", "العربية" to "العـــربية", "24" to "العربية ٢٤", "کتاب" to "كتاب", "ISTANBUL" to "İstanbul", "istanbul" to "ISTANBUL", "kislar" to "Kışlar", "amelie" to "Amélie", "bbc one" to "BBC One HD", "one bbc" to "BBC One"))
+            assertTrue("$typed in $name", Hints.having(typed)(name))
+        for ((typed, name) in listOf("اخبار" to "الجزيرة", "bbc two" to "BBC One")) assertFalse("$typed in $name", Hints.having(typed)(name))
+        assertTrue(Hints.having("")("Anything")); assertTrue(Hints.having("+")("Canal+")); assertFalse(Hints.having("+")("Canal"))
+        assertEquals("spider man", Hints.plain("  Spider-Man! ")); assertEquals("", Hints.plain("★ ")); assertEquals("عربي 24", Hints.plain("عَرَبي ٢٤"))
     }
 }

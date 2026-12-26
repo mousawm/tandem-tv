@@ -56,6 +56,8 @@ class App : Application(), SingletonImageLoader.Factory {
     /** When playback should stop for the night, and whether that's after this episode instead. */
     var sleepAt by mutableStateOf(0L); var sleepAfter by mutableStateOf(false)
     var update by mutableStateOf<Update?>(null)
+    /** The person had already chosen to install it. */
+    var updateNow = false
     var firstRun by mutableStateOf(false); private set
     private var refreshing: Job? = null
 
@@ -66,7 +68,7 @@ class App : Application(), SingletonImageLoader.Factory {
         profiles = Profiles(File(filesDir, "profiles.json"))
         engine = Engine(this) { settings }
         live = Live(this, { net }, addons, scope); ages = Ages(this); ages.hand(profiles)
-        load(profiles.list.first()); engine.watchVpn(scope); plans = Plans(this); plans.wake()
+        load(profiles.list.first()); engine.watchVpn(scope); plans = Plans(this); plans.wake(); live.onGuide = { scope.launch { plans.follow() } }; plans.again()
         if (addons.list.isEmpty()) installDefaults()
     }
 
@@ -96,6 +98,7 @@ class App : Application(), SingletonImageLoader.Factory {
         load(p); profile = p; mind(p)
         synced = 0; syncing?.cancel(); syncing = scope.launch { syncNow(true); while (true) { delay(5 * 60_000); if (front) syncNow() } }
         refreshShows(); daily(); NewEpisodes.plan(this)
+        if (Updates.wanted(this)) scope.launch { runCatching { Updates.check(this@App)?.let { updateNow = true; update = it } }.onFailure { if (it is CancellationException) throw it; Log.add("Update", "${it.message}") } }
     }
     fun leave() { profile = null; syncing?.cancel(); mind(null) }
     private var syncing: Job? = null; private var synced = 0L
@@ -106,7 +109,7 @@ class App : Application(), SingletonImageLoader.Factory {
         if (t.connected) news = t.sync(all) && t.moved; if (k.connected) news = k.sync() && k.moved || news
         if (news && t === trakt) refreshShows()
     }
-    fun back() { plans.wake(); if (profile != null) scope.launch { syncNow() } }
+    fun back() { plans.wake(); plans.again(); if (profile != null) scope.launch { syncNow() } }
     /** Whether this profile may see a title. */
     fun mayShow(t: Title) = see(t) == See.YES
     fun see(t: Title) = profile?.let { ages.see(t, it) } ?: See.YES

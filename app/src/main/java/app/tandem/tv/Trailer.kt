@@ -47,7 +47,7 @@ function skip(s){if(p&&p.seekTo)p.seekTo(Math.max(0,p.getCurrentTime()+s),true)}
     val context = LocalContext.current; val app = context.applicationContext as App; val s = app.settings; val scope = rememberCoroutineScope(); val ask = remember { FocusRequester() }
     var ready by remember { mutableStateOf(false) }; var missing by remember { mutableStateOf(false) }; val over = remember { booleanArrayOf(false) }
     // Nothing may lie over YouTube's player, so its picture makes room for the buttons below it.
-    var panel by remember { mutableStateOf("") }; var came by remember { mutableStateOf("subs") }; var touched by remember { mutableIntStateOf(0) }
+    var panel by remember { mutableStateOf(if (Form.tv) "" else "bar") }; var held by remember { mutableStateOf(false) }; var came by remember { mutableStateOf("subs") }; var touched by remember { mutableIntStateOf(0) }
     var tracks by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }; var track by remember { mutableIntStateOf(-1) }; var quiet by remember { mutableStateOf(false) }; var speed by remember { mutableFloatStateOf(1f) }
     fun leave() { if (!over[0]) { over[0] = true; onExit() } }
     fun elsewhere() { if (!over[0]) { over[0] = true; if (watchClip(context, clip)) onExit() else missing = true } }
@@ -75,11 +75,11 @@ function skip(s){if(p&&p.seekTo)p.seekTo(Math.max(0,p.getCurrentTime()+s),true)}
     LifecycleResumeEffect(web) { web?.onResume(); onPauseOrDispose { js("p&&p.pauseVideo&&p.pauseVideo()"); web?.onPause() } }
     DisposableEffect(web) { onDispose { over[0] = true; app.status.trailer(); web?.apply { stopLoading(); (parent as? ViewGroup)?.removeView(this); destroy() } } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (missing) Box(Modifier.fillMaxSize().padding(48.dp), Alignment.CenterStart) { Notice("This trailer only plays in YouTube", NO_YOUTUBE) { Btn("Go back", onExit, main = true, first = true) } }
+        if (missing) Box(Modifier.fillMaxSize().padding(wideSide), Alignment.CenterStart) { Notice("This trailer only plays in YouTube", NO_YOUTUBE) { Btn("Go back", onExit, main = true, first = true) } }
         else {
             LaunchedEffect(panel.isEmpty()) { if (panel.isEmpty()) { withFrameNanos { }; runCatching { ask.requestFocus() } } }
-            LaunchedEffect(panel, touched) { if (panel.isNotEmpty()) { delay(12_000); panel = "" } }
-            BackHandler(panel.isNotEmpty()) { panel = if (panel == "bar") "" else "bar" }
+            LaunchedEffect(panel, touched) { if (panel.isNotEmpty() && Form.tv) { delay(12_000); panel = "" } }
+            BackHandler(panel.isNotEmpty() && (Form.tv || panel != "bar")) { panel = if (panel == "bar") "" else "bar" }
             Column(Modifier.fillMaxSize().onPreviewKeyEvent { e ->
                 val down = e.type == KeyEventType.KeyDown; val once = down && e.nativeKeyEvent.repeatCount == 0; if (once) touched++
                 if (panel.isNotEmpty() && e.nativeKeyEvent.keyCode in setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) return@onPreviewKeyEvent false
@@ -97,6 +97,7 @@ function skip(s){if(p&&p.seekTo)p.seekTo(Math.max(0,p.getCurrentTime()+s),true)}
                     fun choose(i: Int) { track = i; js("subs($i)"); s.put("trailer.subs", if (i < 0) "off" else tracks[i].first); panel = "bar" }
                     when (panel) {
                         "bar" -> {
+                            if (!Form.tv) { item { Btn("Close", ::leave, key = "close", icon = "close") }; item { Btn(if (held) "Play" else "Pause", { held = !held; js("toggle()") }, key = "hold", icon = if (held) "play" else "pause") } }
                             item { Btn(if (tracks.isEmpty()) "No subtitles" else "Subtitles", { if (tracks.isNotEmpty()) { came = "subs"; panel = "subs" } }, key = "subs", icon = "subs", first = came == "subs") }
                             item { Btn(if (quiet) "Turn the sound on" else "Turn the sound off", { quiet = !quiet; js(if (quiet) "p.mute()" else "p.unMute()") }, key = "sound") }
                             item { Btn("Speed", { came = "speed"; panel = "speed" }, key = "speed", first = came == "speed") }

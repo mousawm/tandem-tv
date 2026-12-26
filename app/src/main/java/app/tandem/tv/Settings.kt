@@ -30,9 +30,10 @@ val tagNames = listOf("CAM" to "Cinema recordings", "3D" to "3D", "DV" to "Dolby
 
 object P {
     // Home and appearance
-    val theme = Choice("theme", "Theme", "The colours behind everything.", "curtain", listOf("curtain" to "Curtain", "blackout" to "Blackout", "midnight" to "Midnight", "forest" to "Forest", "slate" to "Slate"))
+    val theme = Choice("theme", "Theme", "The colours behind everything.", "night", listOf("night" to "Night sky", "curtain" to "Curtain", "blackout" to "Blackout", "midnight" to "Midnight", "forest" to "Forest", "slate" to "Slate"))
+    val layout = Choice("layout", "Layout", "Change it when a TV box is taken for a phone, or a phone for a TV.", "auto", listOf("auto" to "Suits the device", "tv" to "For a TV and its remote", "phone" to "For a phone"))
     val language = Choice("language", "App language", "Film and show details stay in the language your add-ons use.", "auto", listOf("auto" to "Same as the TV") + Lang.offered)
-    val accent = Choice("accent", "Accent colour", "Used for focus and highlights.", "bulb", listOf("bulb" to "Bulb yellow", "velvet" to "Velvet rose", "exit" to "Exit green", "screen" to "Screen blue"))
+    val accent = Choice("accent", "Accent colour", "Used for focus and highlights.", "cream", listOf("cream" to "Cream", "bulb" to "Bulb yellow", "velvet" to "Velvet rose", "exit" to "Exit green", "screen" to "Screen blue"))
     val posterSize = Choice("posterSize", "Poster size on Home", "Smaller posters fit more on a row.", "m", sizes)
     val posterDiscover = Choice("posterDiscover", "Poster size in Discover", "", "", sameSize + sizes)
     val posterSearch = Choice("posterSearch", "Poster size in Search", "", "", sameSize + sizes)
@@ -162,10 +163,11 @@ object P {
 
     // System
     val doh = Choice("doh", "Secure DNS", "Helps when your provider blocks add-on addresses.", "off", listOf("off" to "Off", "cloudflare" to "Cloudflare", "google" to "Google", "quad9" to "Quad9"))
+    val voiceLang = Choice("voiceLang", "Voice search language", "The language you speak when you search. You can also change it while Tandem listens.", "", listOf("" to "Same as Tandem") + languages)
     val voiceStart = Toggle("voiceStart", "Listen when Search opens", "Starts voice search straight away.", false)
 
     val groups = listOf(
-        PrefGroup("Home and appearance", listOf(language, theme, accent, posterSize, posterDiscover, posterSearch, posterLibrary, backdrops, titles, continueOpens, hideCaughtUp, episodeDelay, tellEpisodes, tvHome, voiceStart)),
+        PrefGroup("Home and appearance", listOf(language, layout, theme, accent, posterSize, posterDiscover, posterSearch, posterLibrary, backdrops, titles, continueOpens, hideCaughtUp, episodeDelay, tellEpisodes, tvHome, voiceStart, voiceLang)),
         PrefGroup("Sources", listOf(playedFirst, sort1, sortDir1, sort2, sortDir2, sort3, sortDir3, sort4, sortDir4, allowed, hideTags, minSize, maxSize, minBitrate, maxBitrate, minSeeders, hideUnknown, exclude, showFiltered, badges, addonTimeout)),
         PrefGroup("Autoplay", listOf(autoPlay, autoMin, autoWait, autoRetry, slow, nextAuto, nextRandom, nextCard, prefetchNext)),
         PrefGroup("Torrents and buffer", listOf(buffer, bufferIn, conns, share, upLimit, downLimit, vpnOnly, encrypt, p2pAsk)),
@@ -200,7 +202,8 @@ class Settings(private val prefs: SharedPreferences) {
         if (P.seekBack.key !in live && P.seekStep.key in live) set(P.seekBack, get(P.seekStep))
     }
 
-    operator fun get(p: Toggle): Boolean = live[p.key]?.toBooleanStrictOrNull() ?: p.default
+    /** On a phone Play means play, until that's turned off. */
+    operator fun get(p: Toggle): Boolean = live[p.key]?.toBooleanStrictOrNull() ?: (p.default || p === P.autoPlay && Form.phone)
     operator fun get(p: Choice): String = live[p.key]?.takeIf { v -> p.options.any { it.first == v } } ?: p.default
     operator fun get(p: Multi): Set<String> = live[p.key]?.split('|')?.filter { it.isNotEmpty() }?.toSet() ?: p.default
     operator fun get(p: Words): String = live[p.key].orEmpty()

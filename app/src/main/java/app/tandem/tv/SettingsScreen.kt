@@ -21,16 +21,22 @@ import kotlinx.coroutines.*
     val toward = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) Key.DirectionLeft else Key.DirectionRight
     fun enter() { scope.launch { withFrameNanos { }; top.scrollToItem(0); withFrameNanos { }; if (!runCatching { head.requestFocus() }.getOrDefault(false)) runCatching { page.requestFocus() } } }
     androidx.activity.compose.BackHandler(inside) { runCatching { here.requestFocus() } }
+    @Composable fun body() { when (group) {
+            "Add-ons" -> AddonsPage(app, nav); "Live TV" -> ChannelsPage(app); "Accounts" -> AccountsPage(app); "Home rows" -> RowsPage(app); "Devices" -> DevicesPage(app); "Profiles" -> ProfilesPage(app); "Phone and backup" -> PhonePage(app); "Network and system" -> SystemPage(app)
+            // Looked up here, not inside the list: a list may refresh once more after `group` has moved on to a page that isn't in P.groups.
+            else -> { val prefs = P.groups.firstOrNull { it.title == group }?.prefs.orEmpty(); PageList { items(prefs, key = { it.key }) { p -> PrefRow(app, p); when (p) { P.player -> if (app.settings[P.player] == "out") OtherApp(app, "out.app", "Other player", "The app films open in."); P.livePlayer -> if (app.settings[P.livePlayer] == "out") OtherApp(app, "out.live", "Other player for live TV", "The app channels open in."); P.kodiBack -> KodiExtras(app); else -> {} } } } }
+    } }
+    // On a phone the list comes first, and a page of it covers the list.
+    if (Form.phone) { var open by rememberSaveable { mutableStateOf(false) }; androidx.activity.compose.BackHandler(open) { open = false }
+        Arrive(if (open) 1 else -1) { if (open) CompositionLocalProvider(LocalTop provides top, LocalHead provides head) { Column(Modifier.fillMaxSize()) { PageHead(group) { open = false }; Box(Modifier.weight(1f)) { key(group) { body() } } } }
+        else Column(Modifier.fillMaxSize()) { PageHead("Settings") { nav.tab = "home" }; LazyColumn(contentPadding = PaddingValues(20.dp, 6.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { items(names) { n -> Press("g$n", { group = n; open = true }, Modifier.fillMaxWidth(), round = 12.dp, back = C.glass) { f -> Row(Modifier.padding(16.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) { T(n, Modifier.weight(1f), color = if (f) C.ink else C.linen, weight = FontWeight.Medium, lines = 1); Icon(if (Lang.rtl) "left" else "right", C.dust, 14.dp) } } } } } }
+        return }
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.focusProperties { onEnter = { runCatching { here.requestFocus() } } }.focusGroup().onPreviewKeyEvent { e -> (e.key == toward).also { if (it && e.type == KeyEventType.KeyDown) enter() } }) { LazyColumn(Modifier.width(236.dp).fillMaxHeight(), contentPadding = PaddingValues(24.dp, 28.dp, 8.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item { T("Settings", Modifier.padding(start = 12.dp, bottom = 12.dp), 24, FontWeight.Bold) }
             items(names) { n -> Press("g$n", { group = n; enter() }, Modifier.fillMaxWidth().then(if (n == group) Modifier.focusRequester(here) else Modifier), first = n == group, on = n == group, onFocus = { group = n }) { f -> T(n, Modifier.padding(12.dp, 8.dp), color = if (f) C.ink else if (n == group) LocalAccent.current else C.linen, weight = if (n == group) FontWeight.SemiBold else FontWeight.Normal, lines = 1) } }
         } }
-        CompositionLocalProvider(LocalTop provides top, LocalHead provides head) { Box(Modifier.weight(1f).fillMaxHeight().onFocusChanged { inside = it.hasFocus }.focusRequester(page).focusGroup()) { key(group) { Box(Modifier.rise(10.dp)) { when (group) {
-            "Add-ons" -> AddonsPage(app, nav); "Live TV" -> ChannelsPage(app); "Accounts" -> AccountsPage(app); "Home rows" -> RowsPage(app); "Devices" -> DevicesPage(app); "Profiles" -> ProfilesPage(app); "Phone and backup" -> PhonePage(app); "Network and system" -> SystemPage(app)
-            // Looked up here, not inside the list: a list may refresh once more after `group` has moved on to a page that isn't in P.groups.
-            else -> { val prefs = P.groups.firstOrNull { it.title == group }?.prefs.orEmpty(); PageList { items(prefs, key = { it.key }) { p -> PrefRow(app, p); when (p) { P.player -> if (app.settings[P.player] == "out") OtherApp(app, "out.app", "Other player", "The app films open in."); P.livePlayer -> if (app.settings[P.livePlayer] == "out") OtherApp(app, "out.live", "Other player for live TV", "The app channels open in."); P.kodiBack -> KodiExtras(app); else -> {} } } } }
-        } } } } }
+        CompositionLocalProvider(LocalTop provides top, LocalHead provides head) { Box(Modifier.weight(1f).fillMaxHeight().onFocusChanged { inside = it.hasFocus }.focusRequester(page).focusGroup()) { key(group) { Box(Modifier.rise(10.dp)) { body() } } } }
     }
 }
 
@@ -38,12 +44,13 @@ import kotlinx.coroutines.*
 val LocalHead = compositionLocalOf<FocusRequester?> { null }
 @Composable fun Modifier.head() = LocalHead.current?.let { focusRequester(it) } ?: this
 private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyListState?> { null }
-@Composable private fun PageList(content: LazyListScope.() -> Unit) = LazyColumn(state = LocalTop.current ?: rememberLazyListState(), contentPadding = PaddingValues(16.dp, 28.dp, 48.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+@Composable private fun PageList(content: LazyListScope.() -> Unit) = LazyColumn(state = LocalTop.current ?: rememberLazyListState(), contentPadding = inPage(), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+fun inPage() = if (Form.phone) PaddingValues(20.dp, 6.dp, 20.dp, 32.dp) else PaddingValues(16.dp, 28.dp, 48.dp, 48.dp)
 
-@Composable fun Line(key: String, title: String, help: String = "", value: String = "", onLong: (() -> Unit)? = null, first: Boolean = false, onClick: () -> Unit) = Press(key, onClick, Modifier.fillMaxWidth(), onLong, first, back = C.fold) { f ->
+@Composable fun Line(key: String, title: String, help: String = "", value: String = "", onLong: (() -> Unit)? = null, first: Boolean = false, onClick: () -> Unit) = Press(key, onClick, Modifier.fillMaxWidth(), onLong, first, round = 12.dp, back = C.glass) { f ->
     Row(Modifier.padding(16.dp, 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f)) { T(title, color = if (f) C.ink else C.linen, lines = 1, weight = FontWeight.Medium); if (help.isNotEmpty()) T(help, size = 14, color = if (f) C.ink else C.dust, lines = 3) }
-        if (value.isNotEmpty()) T(value, Modifier.widthIn(max = 200.dp), color = if (f) C.ink else LocalAccent.current, lines = 2)
+        if (value.isNotEmpty()) T(value, Modifier.widthIn(max = if (Form.phone) 130.dp else 200.dp), color = if (f) C.ink else LocalAccent.current, lines = 2)
     }
 }
 
@@ -91,7 +98,7 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
     Follow(listOf("Add by address") + app.addons.list.map { "a${it.url}" })
     PageList {
         item { T("Add-ons supply catalogues, details, sources and subtitles. Any Stremio add-on address works. Add-ons are made by other people, so only install ones you trust.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
-        item { Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn("Add by address", { add = true }, Modifier.head(), icon = "plus"); if (app.addons.lists().isNotEmpty()) Btn("Find add-ons", { nav.go(Route.Finder()) }); Btn("Update all", { scope.launch { note = "Updating"; app.addons.update(); note = "Add-ons are up to date" } }) } }
+        item { Acts(Modifier.padding(bottom = 8.dp)) { Btn("Add by address", { add = true }, Modifier.head(), icon = "plus"); if (app.addons.lists().isNotEmpty()) Btn("Find add-ons", { nav.go(Route.Finder()) }); Btn("Update all", { scope.launch { note = "Updating"; app.addons.update(); note = "Add-ons are up to date" } }) } }
         if (note.isNotEmpty()) item { T(note, Modifier.spoken(), color = C.dust) }
         items(app.addons.list, key = { it.url }) { a -> Line("a${a.url}", a.name, a.about, if (a.on) "" else "Off") { sel = a } }
         item { T("To paste an address from your phone, go to Phone and backup.", Modifier.padding(top = 8.dp), 14, color = C.dust) }
@@ -108,13 +115,18 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
 }
 
 @Composable private fun ChannelsPage(app: App) {
-    var add by remember { mutableStateOf(false) }; var guide by remember { mutableStateOf(false) }; var sel by remember { mutableStateOf<Any?>(null) }; var name by remember { mutableStateOf<ChannelList?>(null) }; var note by remember { mutableStateOf("") }; val scope = rememberCoroutineScope(); val live = app.live; var where by remember { mutableStateOf(false) }
+    var add by remember { mutableStateOf(false) }; var guide by remember { mutableStateOf(false) }; var sel by remember { mutableStateOf<Any?>(null) }; var name by remember { mutableStateOf<ChannelList?>(null) }; var note by remember { mutableStateOf("") }; val scope = rememberCoroutineScope(); val live = app.live; var where by remember { mutableStateOf(false) }; var round by remember { mutableIntStateOf(0) }
     fun run(doing: String, f: suspend () -> String) { scope.launch { note = doing; note = try { f() } catch (e: CancellationException) { throw e } catch (e: Exception) { "That didn't work. ${e.message.orEmpty()}" } } }
     Follow(listOf("Add channels") + live.lists.map { "cl${it.id}" } + live.guides.map { "cg$it" })
     PageList { livePage(app, note, { k, t, h, v, act -> Line(k, t, h, v, onClick = act) }, { add = true }, { guide = true }) { sel = it }
         item { Heading("Recordings", Modifier.padding(top = 18.dp, bottom = 6.dp)) }
-        item { val d = remember(app.plans.drive) { app.plans.dir() }; Line("recTo", "Save recordings on", "They belong to Tandem: Android deletes them if Tandem is removed.", when (app.plans.drive) { "tv" -> "This TV"; "usb" -> "USB drive"; else -> "Drive with the most room" } + d?.let { "   ${bytes(it.free)}".raw }.orEmpty()) { where = true } } }
-    if (where) Pick("Save recordings on", listOf(Item("Drive with the most room", app.plans.drive.isEmpty()) { app.plans.use("") }) + app.plans.drives().map { d -> Item(if (d.usb) "USB drive" else "This TV", app.plans.drive == if (d.usb) "usb" else "tv", "${bytes(d.free).opening} free") { app.plans.use(if (d.usb) "usb" else "tv") } }.distinctBy { it.label }, { where = false }, "An hour takes about 2 to 5 GB.")
+        item { val d = remember(app.plans.drive) { app.plans.dir() }; val to = app.plans.drive; val away = remember(to) { app.plans.away }
+            Line("recTo", "Save recordings on", if (away) "The USB drive isn't connected or is full, so they go to this TV for now." else if (to == "shared") "Made on this TV first, then moved to ${app.plans.share?.name.orEmpty().raw}." else if (d?.dir?.path?.contains("/Android/") == false) "In the folder Tandem recordings." else "They belong to Tandem: Android deletes them if Tandem is removed.", if (to == "shared") "Shared storage" else when { to == "tv" -> "This TV"; to.isNotEmpty() -> "USB drive"; else -> "Drive with the most room" } + d?.takeIf { Form.tv }?.let { "   " + bytes(it.free).raw }.orEmpty()) { where = true } }
+        item { Line("recEarly", "Start recordings early", "Programmes sometimes begin before the time in the guide.", extraTime(app.plans.early)) { round = 1 } }
+        item { Line("recLate", "Keep recording after the end", "For programmes that run late, such as matches. You can also change it for one recording.", extraTime(app.plans.late)) { round = 2 } } }
+    if (round == 1) Pick("Start recordings early", BEFORE.map { m -> Item(extraTime(m * 60_000L), app.plans.early == m * 60_000L) { app.plans.extra(before = m * 60_000L) } }, { round = 0 })
+    if (round == 2) Pick("Keep recording after the end", AFTER.map { m -> Item(extraTime(m * 60_000L), app.plans.late == m * 60_000L) { app.plans.extra(after = m * 60_000L) } }, { round = 0 })
+    if (where) WherePick(app, { where = false }) { note = it }
     when (val x = sel) {
         is ChannelList -> Pick(x.name.raw, listOfNotNull(if (x.url.isEmpty()) null else Item("Update now") { run("Reading the list") { val l = live.add(x.name, x.url); "Found ${l.count} channels" } }, Item("Rename") { name = x }, Item("Remove") { live.remove(x) }), { sel = null })
         is String -> Pick("Programme guide", listOf(Item("Update now") { run("Reading the guide") { live.refreshGuide(); live.status.ifEmpty { "The guide is up to date" } } }, Item("Remove") { live.removeGuide(x) }), { sel = null }, hostOf(x).raw)
@@ -150,7 +162,7 @@ private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyL
         if (m.connected) items(P.mal, key = { it.key }) { PrefRow(app, it) }
     }
     fun stop() { code = null; scope.coroutineContext[Job]?.cancelChildren() }
-    code?.let { c -> Panel(::stop, 520.dp) { Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) { Qr(c.direct.ifEmpty { c.url }, 150.dp); Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { T(if (c.direct.isEmpty()) "On your phone, go to" else "Scan this, or go to", color = C.dust); T(c.url.removePrefix("https://"), size = 18); T("and enter", color = C.dust); T(c.user, size = if (c.user.length > 8) 27 else 32, weight = FontWeight.Bold, color = LocalAccent.current) } }; Spacer(Modifier.height(14.dp)); Btn("Cancel", ::stop, first = true) } }
+    code?.let { c -> Panel(::stop, 520.dp) { Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) { if (Form.tv) Qr(c.direct.ifEmpty { c.url }, 150.dp); Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { T(if (c.direct.isEmpty()) "On your phone, go to" else "Scan this, or go to", color = C.dust); T(c.url.removePrefix("https://"), size = 18); T("and enter", color = C.dust); T(c.user, size = if (c.user.length > 8) 27 else 32, weight = FontWeight.Bold, color = LocalAccent.current) } }; Spacer(Modifier.height(14.dp)); Acts { if (!Form.tv) OpenPage(c.direct.ifEmpty { c.url }); Btn("Cancel", ::stop, first = true) } } }
     if (phone) { if (m.connected) phone = false else Panel({ phone = false }, 560.dp) { T("Sign in to MyAnimeList", size = 20, weight = FontWeight.SemiBold); T("On your phone, go to the MyAnimeList part of the page and follow its two steps.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); PhoneCode(app) {}; Spacer(Modifier.height(14.dp)); Btn("Cancel", { phone = false }, first = true) } }
     if (out.isNotEmpty()) Confirm("Disconnect $out?", "Changes will stop syncing. Nothing is deleted.", "Disconnect", { out = "" }) { when (out) { "Trakt" -> t.disconnect(); "Simkl" -> k.disconnect(); else -> m.disconnect() } }
 }
@@ -201,8 +213,8 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     val owner = app.profile?.id == list.first().id // the first profile looks after the others, so a forgotten lock can be undone
     FocusScope(spot) { Follow(list.map { "u${it.id}" }); PageList {
         item { T("Each profile has its own library, settings and accounts. Add-ons are shared.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
-        items(list, key = { it.id }) { p -> Press("u${p.id}", { sel = p; act = if (p.locked && p.id != app.profile?.id && !owner) "ask menu" else "menu" }, Modifier.fillMaxWidth(), back = C.fold) { f -> Row(Modifier.padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) { Avatar(p, 34.dp); Column { T(p.name, color = if (f) C.ink else C.linen); T(listOfNotNull(if (p.id == app.profile?.id) "Watching now" else null, if (p.locked) "Locked" else null, if (p.age > 0) "Child, ${ageName(p).lowercase()}" else if (p.limited) "Limited" else null, if (p.kid.asks.isNotEmpty()) "Has a wish" else null).joinToString(", "), size = 13, color = if (f) C.ink else C.dust) } } } }
-        if (list.size < 8) item { Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Add profile", { act = "add" }, icon = "plus"); Btn("Add a child", { act = "kid" }, icon = "plus") } }
+        items(list, key = { it.id }) { p -> Press("u${p.id}", { sel = p; act = if (p.locked && p.id != app.profile?.id && !owner) "ask menu" else "menu" }, Modifier.fillMaxWidth(), round = 12.dp, back = C.glass) { f -> Row(Modifier.padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) { Avatar(p, 34.dp); Column { T(p.name, color = if (f) C.ink else C.linen); T(listOfNotNull(if (p.id == app.profile?.id) "Watching now" else null, if (p.locked) "Locked" else null, if (p.age > 0) "Child, ${ageName(p).lowercase()}" else if (p.limited) "Limited" else null, if (p.kid.asks.isNotEmpty()) "Has a wish" else null).joinToString(", "), size = 13, color = if (f) C.ink else C.dust) } } } }
+        if (list.size < 8) item { Acts(Modifier.padding(top = 8.dp)) { Btn("Add profile", { act = "add" }, icon = "plus"); Btn("Add a child", { act = "kid" }, icon = "plus") } }
     } }
     val p = sel; fun put(x: Profile) { app.changed(x) }
     Step(if (act in setOf("limits", "face", "name", "lock", "delete", "ask lock", "ask open")) ({ act = "menu" }) else null) { when {
@@ -235,7 +247,8 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     PageList {
         item { T("From your phone you can paste add-on addresses, account codes and storage details, and save or restore a backup. The page works while this screen is open.", Modifier.padding(bottom = 14.dp), 14, color = C.dust) }
         item { PhoneCode(app) { got = it } }
-        if (got != null) item { T("To play a torrent, use Open torrent in the menu, then send it again.", Modifier.padding(top = 12.dp)) }
+        val said = when (val g = got) { is FromPhone.Magnet, is FromPhone.Torrent -> "To play a torrent, use Open torrent in the menu, then send it again."; is FromPhone.Channels -> "Added ${g.list.count} channels. Look under Live TV."; is FromPhone.Storage -> g.note; else -> "" }
+        if (said.isNotEmpty()) item { T(said, Modifier.padding(top = 12.dp)) }
         item { T("Cloud backup", Modifier.padding(top = 24.dp), 20, FontWeight.SemiBold); T("Keeps a locked copy of your add-ons, settings, channels and library on storage you already have. Account sign-ins aren't included.", Modifier.padding(vertical = 8.dp), 14, color = C.dust) }
         items(P.cloud, key = { it.key }) { PrefRow(app, it) }
         if (note.isNotEmpty()) item { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) }
@@ -255,19 +268,31 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
         item { PrefRow(app, P.updateFrom) }
         item { PrefRow(app, P.updateAuto) }
         item { Line("upd", "Check for updates", upnote.ifEmpty { "This is version ${BuildConfig.VERSION_NAME}." }) { scope.launch { upnote = "Checking"; upnote = try { val u = Updates.check(app); app.update = u; if (u == null) "You have the newest version." else "" } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message ?: "That didn't work." } } } }
-        item { Line("updphone", "Update from your phone", "Send a newer Tandem file that's on your phone.") { show = "updphone" } }
+        if (Form.tv) item { Line("updphone", "Update from your phone", "Send a newer Tandem file that's on your phone.") { show = if (Updates.may(app) || Updates.gate(app) == null) "updphone" else "allow" } }
         item { Line("log", "Activity log", if (Log.crashed) "Tandem closed by itself recently. The reason is in here." else "Recent messages, useful when something doesn't work.") { show = "log"; Log.read() } }
         item { Line("dev", "About this TV", "What it can play.") { show = "dev" } }
         item { Line("hist", "Clear library and history", "Only on this TV and profile.") { show = "clear" } }
         item { Line("about", "About Tandem", "Version ${BuildConfig.VERSION_NAME}") { show = "about" } }
     }
     when (show) {
-        "log" -> Panel({ show = "" }, 760.dp) { T("Activity log", size = 20, weight = FontWeight.SemiBold); Spacer(Modifier.height(10.dp)); val st = rememberLazyListState((Log.lines.size - 1).coerceAtLeast(0)); LazyColumn(Modifier.weight(1f, false), st) { itemsIndexed(Log.lines) { i, l -> Press("l$i", {}, Modifier.fillMaxWidth(), first = i == Log.lines.lastIndex) { f -> T(l, Modifier.padding(6.dp, 3.dp), 13, color = if (f) C.ink else C.linen) } } }; Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Open on your phone", { show = "logphone" }, first = Log.lines.isEmpty()); Btn("Close", { show = "" }) } }
+        "log" -> Panel({ show = "" }, 760.dp) { T("Activity log", size = 20, weight = FontWeight.SemiBold); Spacer(Modifier.height(10.dp)); val st = rememberLazyListState((Log.lines.size - 1).coerceAtLeast(0)); LazyColumn(Modifier.weight(1f, false), st) { itemsIndexed(Log.lines) { i, l -> Press("l$i", {}, Modifier.fillMaxWidth(), first = i == Log.lines.lastIndex) { f -> T(l, Modifier.padding(6.dp, 3.dp), 13, color = if (f) C.ink else C.linen) } } }; Spacer(Modifier.height(12.dp)); Acts { if (Form.tv) Btn("Open on your phone", { show = "logphone" }, first = Log.lines.isEmpty()); Btn("Close", { show = "" }) } }
         "logphone" -> Step({ show = "log" }) { Panel({ show = "" }, 560.dp, "Activity log") { T("Activity log", size = 20, weight = FontWeight.SemiBold); T("Your phone shows the log, so you can read it or send it on. Web addresses in it are shortened.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); PhoneCode(app, page = "log.txt") {}; Spacer(Modifier.height(14.dp)); Btn("Close", { show = "" }, first = true) } }
         "updphone" -> Panel({ show = "" }, 560.dp, "Update from your phone") { T("Update from your phone", size = 20, weight = FontWeight.SemiBold); T("Choose the file on the page that opens. Your films, settings and sign-ins stay.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); PhoneCode(app, page = "app") {}; Spacer(Modifier.height(14.dp)); Btn("Close", { show = "" }, first = true) }
+        "allow" -> Allow(app, {}, { show = "" }) { show = "updphone" }
         "dev" -> Panel({ show = "" }, 600.dp) { T("About this TV", size = 20, weight = FontWeight.SemiBold); Spacer(Modifier.height(10.dp)); for ((k, v) in remember { device(app) }) Row(Modifier.padding(vertical = 3.dp)) { T(k, Modifier.width(150.dp), 15, color = C.dust); T(v, size = 15) }; Spacer(Modifier.height(12.dp)); Btn("Close", { show = "" }, first = true) }
         "clear" -> Confirm("Clear this library?", "Watchlist, history, collections and progress are erased from this TV. This can't be undone. Trakt, Simkl and MyAnimeList aren't changed.", "Clear library", { show = "" }) { app.library.clear(); listOf("trakt.watchlist", "trakt.seen", "trakt.rated", "trakt.activity", "simkl.watchlist", "simkl.seen", "simkl.rated", "simkl.all").forEach { app.settings.put(it, null) }; app.publishWatchNext() }
-        "about" -> Panel({ show = "" }, 600.dp) { T("Tandem ${BuildConfig.VERSION_NAME}", size = 20, weight = FontWeight.SemiBold); T("An independent app. Not connected to Stremio, Syncler, Trakt, Simkl or MyAnimeList. It has no films of its own: what you can play comes from the add-ons and torrents you choose.", Modifier.padding(top = 12.dp), 15, color = C.dust); T("Free software under the GNU GPL 3, without any warranty. The source code is at {}.".let { tr(it).replace("{}", "github.com/${Updates.HOME}") }.raw, Modifier.padding(top = 10.dp), 15, color = C.dust); T("${app.engine.version()} (MPL 2.0). AndroidX Media3 (Apache 2.0) with FFmpeg audio by Jellyfin (GPL 3.0). VLC (LGPL 2.1). OkHttp, Coil, ZXing, NanoHTTPD. Age ratings from Wikidata (CC0).".raw, Modifier.padding(vertical = 10.dp), 15, color = C.dust); Btn("Close", { show = "" }, first = true) }
+        "about" -> Panel({ show = "" }, 600.dp) { T("Tandem ${BuildConfig.VERSION_NAME}", size = 20, weight = FontWeight.SemiBold); T("An independent app. Not connected to Stremio, Syncler, Trakt, Simkl or MyAnimeList. It has no films of its own: what you can play comes from the add-ons and torrents you choose.", Modifier.padding(top = 12.dp), 15, color = C.dust); T("Free software under the GNU GPL 3, without any warranty. The source code is at {}.".let { tr(it).replace("{}", "github.com/${Updates.HOME}") }.raw, Modifier.padding(top = 10.dp), 15, color = C.dust); T("${app.engine.version()} (MPL 2.0). AndroidX Media3 (Apache 2.0) with FFmpeg audio by Jellyfin (GPL 3.0). VLC (LGPL 2.1). OkHttp, Coil, ZXing, NanoHTTPD, go-smb2. Age ratings from Wikidata (CC0).".raw, Modifier.padding(vertical = 10.dp), 15, color = C.dust); Btn("Close", { show = "" }, first = true) }
+    }
+}
+
+/** Sends the person to Android's settings to let Tandem install apps, and goes on by itself when they're back. */
+@Composable fun Allow(app: App, onLeave: () -> Unit, onClose: () -> Unit, then: () -> Unit) {
+    val c = androidx.compose.ui.platform.LocalContext.current; val go by rememberUpdatedState(then); val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(life) { val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && Updates.may(app)) go() }; life.lifecycle.addObserver(o); onDispose { life.lifecycle.removeObserver(o) } }
+    Panel(onClose, 520.dp, "Allow updates") {
+        T("Allow Tandem to install updates", size = 20, weight = FontWeight.SemiBold)
+        T("Android asks for this once. Turn on Tandem in the list that opens, then come back here. If Tandem closes, open it again and the update goes on.", Modifier.padding(vertical = 12.dp), 15, color = C.dust)
+        Acts { Btn("Open Android's settings", { onLeave(); Updates.gate(app)?.let { i -> runCatching { c.startActivity(i) } } }, main = true, first = true); Btn("Not now", onClose) }
     }
 }
 
@@ -275,12 +300,15 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
 @Composable fun UpdatePanel(app: App, u: Update) {
     var part by remember { mutableFloatStateOf(-1f) }; var error by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
     fun close() { scope.coroutineContext[Job]?.cancelChildren(); app.update = null }
-    fun go() { error = ""; part = 0f; scope.launch { try { Updates.install(app, u) { part = it }; app.update = null } catch (e: CancellationException) { throw e } catch (e: Exception) { part = -1f; error = e.message ?: "The update couldn't be downloaded." } } }
+    var ask by remember { mutableStateOf(false) }
+    fun go() { if (!Updates.may(app) && !ask && Updates.gate(app) != null) { ask = true; return }; ask = false; error = ""; part = 0f; scope.launch { try { Updates.install(app, u) { part = it }; app.update = null } catch (e: CancellationException) { throw e } catch (e: Exception) { part = -1f; error = e.message ?: "The update couldn't be downloaded." } } }
+    LaunchedEffect(Unit) { if (app.updateNow) { app.updateNow = false; go() } }
+    if (ask) { Allow(app, { Updates.later(app) }, ::close) { go() }; return }
     Panel(::close, 520.dp) {
         T("Version ${u.version} is ready", size = 20, weight = FontWeight.SemiBold)
         T(if (part >= 0) "Downloading, ${(part * 100).toInt()}%" else u.notes.ifEmpty { "You have ${BuildConfig.VERSION_NAME}." }, Modifier.padding(vertical = 12.dp), 15, color = C.dust, lines = 10)
         if (error.isNotEmpty()) T(error, Modifier.padding(bottom = 12.dp), color = C.bad)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (part < 0) { Btn(if (error.isEmpty()) "Install it" else "Try again", ::go, main = true, first = true, key = "go"); Btn("Not now", { app.settings.put("update.skip", u.version); close() }) } else Btn("Cancel", ::close, first = true) }
+        Acts { if (part < 0) { Btn(if (error.isEmpty()) "Install it" else "Try again", ::go, main = true, first = true, key = "go"); Btn("Not now", { app.settings.put("update.skip", u.version); close() }) } else Btn("Cancel", ::close, first = true) }
     }
 }
 

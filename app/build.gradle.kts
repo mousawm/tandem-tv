@@ -16,8 +16,8 @@ android {
         applicationId = "app.tandem.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.8.6"
+        versionCode = 20
+        versionName = "0.9.0"
         ndk { abiFilters += (providers.gradleProperty("abis").orNull ?: "armeabi-v7a,arm64-v8a").split(",") }
     }
     signingConfigs {

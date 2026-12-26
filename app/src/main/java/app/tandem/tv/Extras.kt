@@ -176,15 +176,15 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
     BackHandler { if (error.isNotEmpty()) onExit() else ask = true }
     Box(Modifier.fillMaxSize()) {
         Backdrop(r.title)
-        Column(Modifier.align(Alignment.CenterStart).padding(48.dp).widthIn(max = 700.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.align(Alignment.CenterStart).padding(wideSide).widthIn(max = 700.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             T(r.title.name, size = 36, weight = FontWeight.Bold, lines = 2); r.episode?.let { T(it.said, size = 18) }
-            if (error.isNotEmpty()) { T(error, Modifier.padding(vertical = 8.dp), color = C.bad); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Choose another source", onExit, main = true, first = true); Btn("Try again", { again++ }) } }
+            if (error.isNotEmpty()) { T(error, Modifier.padding(vertical = 8.dp), color = C.bad); Acts { Btn("Choose another source", onExit, main = true, first = true); Btn("Try again", { again++ }) } }
             else {
                 T(note.ifEmpty { if (st.waiting) "Buffering on ${d.name}" else if (st.playing) "Playing on ${d.name}" else "Paused on ${d.name}" }, Modifier.spoken(), color = C.dust)
                 val pos = jump ?: st.pos
-                Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(6.dp).background(C.raised, RoundedCornerShape(3.dp))) { if (st.dur > 0) Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / st.dur).coerceIn(0f, 1f)).background(LocalAccent.current, RoundedCornerShape(3.dp))) }
+                Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(6.dp).background(C.raised, RoundedCornerShape(5.dp))) { if (st.dur > 0) Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / st.dur).coerceIn(0f, 1f)).background(LocalAccent.current, RoundedCornerShape(5.dp))) }
                 T(if (st.dur > 0) "${clock(pos)} of ${clock(st.dur)}" else " ", size = 14, color = C.dust)
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Acts(Modifier.padding(top = 8.dp)) {
                     Btn(if (st.playing) "Pause" else "Play", { val on = !st.playing; st = st.copy(playing = on); act { it.play(on) } }, key = "toggle", icon = if (st.playing) "pause" else "play", main = true, first = true)
                     Btn("Back ${s.label(P.seekBack)}", { skip(-s.int(P.seekBack) * 1000L) }, key = "back"); Btn("Forward ${s.label(P.seekStep)}", { skip(s.int(P.seekStep) * 1000L) }, key = "on"); Btn("Stop", { ask = true })
                     if (part != null && s[P.skipIntro] == "button") Btn(part.name, { leap(part) }, key = "part")
@@ -216,10 +216,10 @@ suspend fun nameClips(net: Net, l: List<Clip>): List<Clip> = coroutineScope {
     var clips by remember { mutableStateOf(Clip.order(given.map { it.named() })) }; LaunchedEffect(Unit) { clips = nameClips((context.applicationContext as App).net, given) }
     Box(Modifier.fillMaxSize()) {
         Backdrop(title)
-        Column(Modifier.padding(top = 36.dp)) {
-            T(title.name, Modifier.padding(horizontal = 48.dp), 26, FontWeight.Bold, lines = 1)
-            T(if (bad) NO_YOUTUBE else if ((context.applicationContext as App).settings[P.trailers] == "out") "${clips.size} trailers and clips. They open in YouTube." else "${clips.size} trailers and clips", Modifier.padding(48.dp, 4.dp), 14, color = if (bad) C.bad else C.dust)
-            PosterGrid(210.dp, edge = 48.dp, top = 14.dp, gap = 16.dp) {
+        Column {
+            PageHead(title.name) { nav.back() }
+            T(if (bad) NO_YOUTUBE else if ((context.applicationContext as App).settings[P.trailers] == "out") "${clips.size} trailers and clips. They open in YouTube." else "${clips.size} trailers and clips", Modifier.padding(wideSide, 0.dp), 14, color = if (bad) C.bad else C.dust)
+            PosterGrid(210.dp, edge = wideSide, top = 14.dp, gap = 16.dp) {
                 itemsIndexed(clips, key = { _, c -> c.id }) { i, c -> Column {
                     Press("clip${c.id}", { bad = !nav.watch(context, c) }, Modifier.fillMaxWidth().aspectRatio(16 / 9f), first = i == 0, round = 5.dp, grow = 1.05f, back = C.fold, ring = true, label = c.name) { AsyncImage(c.still, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     Spacer(Modifier.height(8.dp)); T(c.name, size = 14, lines = 2); if (!c.name.startsWith(c.kind)) T(c.kind, size = 13, color = C.dust, lines = 1)

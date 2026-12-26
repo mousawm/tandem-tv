@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusDirection
@@ -28,6 +29,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.PinnableContainer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -56,20 +61,23 @@ class Theme(val curtain: Color, val fold: Color, val raised: Color, val linen: C
 /** Colours of a dark auditorium: curtain folds, linen text, and one lit bulb. */
 object C {
     val themes = mapOf(
+        "night" to Theme(Color(0xFF0B1324), Color(0xFF18233B), Color(0xFF293757), Color(0xFFFFFAF0), Color(0xFFBCC5D8)),
         "curtain" to Theme(Color(0xFF1D1426), Color(0xFF2B2036), Color(0xFF3D2E4C), Color(0xFFF6EFE4), Color(0xFFBFB0C9)),
         "blackout" to Theme(Color(0xFF000000), Color(0xFF171717), Color(0xFF2B2B2B), Color(0xFFF4F1EC), Color(0xFFB4B1AC)),
         "midnight" to Theme(Color(0xFF0F1A33), Color(0xFF1A2848), Color(0xFF2A3C64), Color(0xFFECF1FA), Color(0xFFABBAD6)),
         "forest" to Theme(Color(0xFF10211A), Color(0xFF1A3128), Color(0xFF2A483B), Color(0xFFF0F5EC), Color(0xFFABC4B6)),
         "slate" to Theme(Color(0xFF1F2427), Color(0xFF2C3337), Color(0xFF414B51), Color(0xFFF2F4F5), Color(0xFFB6C0C6)),
     )
-    var theme by mutableStateOf(themes.getValue("curtain"))
+    var theme by mutableStateOf(themes.getValue("night"))
     val curtain get() = theme.curtain; val fold get() = theme.fold; val raised get() = theme.raised
-    val linen get() = theme.linen; val dust get() = theme.dust; val ink = Color(0xFF1A1100)
+    val linen get() = theme.linen; val dust get() = theme.dust; val ink = Color(0xFF141A2C)
+    /** Rows and buttons are only a little light on whatever lies behind them. */
+    val glass get() = linen.copy(alpha = .07f); val button get() = linen.copy(alpha = .16f); val cream = Color(0xFFFFFAF0)
     val good = Color(0xFF6FD3A8); val bad = Color(0xFFFF8E8E)
-    val accents = mapOf("bulb" to Color(0xFFFFC84A), "velvet" to Color(0xFFFF9BB3), "exit" to Color(0xFF7FE0A6), "screen" to Color(0xFF9CC7FF))
+    val accents = mapOf("cream" to cream, "bulb" to Color(0xFFFFC84A), "velvet" to Color(0xFFFF9BB3), "exit" to Color(0xFF7FE0A6), "screen" to Color(0xFF9CC7FF))
     val avatars = listOf(Color(0xFFFFC84A), Color(0xFFFF9BB3), Color(0xFF7FE0A6), Color(0xFF9CC7FF), Color(0xFFFFA366), Color(0xFFD3B2FF))
 }
-val LocalAccent = compositionLocalOf { C.accents.getValue("bulb") }
+val LocalAccent = compositionLocalOf { C.cream }
 
 /** Remembers which control had focus on a screen, so Back lands where you left. */
 @Stable class FocusMemory { var last: String? = null; var claimed = false; var born = 0L; var tick by mutableIntStateOf(0); 
@@ -143,8 +151,8 @@ private class OwnPress {
 /** The one focusable, clickable surface everything interactive is built on. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun Press(
-    key: String, onClick: () -> Unit, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null, first: Boolean = false, round: Dp = 6.dp, grow: Float = 1f,
-    back: Color = Color.Transparent, backFocused: Color = C.linen, ring: Boolean = false, label: String? = null, on: Boolean? = null, onFocus: () -> Unit = {}, content: @Composable BoxScope.(Boolean) -> Unit,
+    key: String, onClick: () -> Unit, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null, first: Boolean = false, round: Dp = 10.dp, grow: Float = 1f,
+    back: Color = Color.Transparent, backFocused: Color = C.linen, ring: Boolean = false, halo: Boolean = false, label: String? = null, on: Boolean? = null, onFocus: () -> Unit = {}, /** Where and how large it's drawn, when that isn't where it is: the remote and the lists go by its real place. */ drawn: Modifier = Modifier, content: @Composable BoxScope.(Boolean) -> Unit,
 ) {
     val memory = LocalFocus.current
     val ask = remember { FocusRequester() }
@@ -165,89 +173,132 @@ private class OwnPress {
         }
     }
     val own = remember { OwnPress() }; own.press = ::press
+    // A finger presses a button in too.
+    val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    if (!Form.tv) LaunchedEffect(touch) { touch.interactions.collect { when (it) { is androidx.compose.foundation.interaction.PressInteraction.Press -> press(true); is androidx.compose.foundation.interaction.PressInteraction.Release, is androidx.compose.foundation.interaction.PressInteraction.Cancel -> press(false); else -> {} } } }
     val list = LocalPinnableContainer.current; val safe = remember(list) { list?.let { SafePin(it) } }
     CompositionLocalProvider(LocalPinnableContainer provides safe) { Box(
         // What grows is only the picture. Lists measure the part that keeps its size, or they would keep moving to make room for it.
         modifier.focusRequester(ask).onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; val on = focused; scope.launch { if (!on) { held[0]?.cancel(); push.snapTo(0f) }; if (!ring) lit.snapTo(if (on) maxOf(.5f, lit.value) else minOf(.4f, lit.value)); lit.animateTo(if (on) 1f else 0f, Motion.of(if (ring) 260 else if (on) 140 else 110)) }; if (focused) { if (Keys.moved > memory.born) memory.claimed = true; if (memory.claimed) memory.last = key; onFocus() } } }
             .then(tr(label.orEmpty()).let { l -> Modifier.semantics { role = Role.Button; if (l.isNotEmpty()) contentDescription = l; if (on != null) selected = on } })
             .onPreviewKeyEvent(own::other)
-            .combinedClickable(null, null, onLongClick = onLong, onClick = onClick)
+            .combinedClickable(touch, null, onLongClick = onLong, onClick = onClick).then(drawn)
             .graphicsLayer { val s = 1 + (grow - 1) * lit.value - push.value * (7.dp.toPx() / size.width.coerceAtLeast(1f)).coerceAtMost(.08f); scaleX = s; scaleY = s }
+            // The ring lies around it with a little air between, so it covers nothing of the picture.
+            .then(if (ring || halo) Modifier.drawBehind { if (lit.value > 0) { val w = 2.5.dp.toPx(); val d = 2.5.dp.toPx() + w / 2; drawRoundRect(accent, androidx.compose.ui.geometry.Offset(-d, -d), androidx.compose.ui.geometry.Size(size.width + 2 * d, size.height + 2 * d), androidx.compose.ui.geometry.CornerRadius(minOf(round.toPx(), size.minDimension / 2) + d), androidx.compose.ui.graphics.drawscope.Stroke(w), lit.value) } } else Modifier)
             .clip(shape).drawWithContent {
                 drawRect(back); if (!ring) drawRect(backFocused, alpha = lit.value)
                 drawContent()
-                if (ring && lit.value > 0) { val w = 3.dp.toPx(); drawRoundRect(accent, androidx.compose.ui.geometry.Offset(w / 2, w / 2), androidx.compose.ui.geometry.Size(size.width - w, size.height - w), androidx.compose.ui.geometry.CornerRadius(round.toPx() - w / 2), androidx.compose.ui.graphics.drawscope.Stroke(w), lit.value) }
             },
     ) { content(focused) } }
 }
 
-@Composable fun Btn(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, key: String = text, icon: String? = null, main: Boolean = false, first: Boolean = false, onLong: (() -> Unit)? = null) =
-    Press(key, onClick, modifier, onLong, first, back = if (main) LocalAccent.current else C.raised) { f ->
-        Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val c = if (f || main) C.ink else C.linen
-            if (icon != null) Icon(icon, c, 18.dp)
-            T(text, size = 16, weight = FontWeight.Medium, color = c, lines = 1)
+/** A main button is filled with the accent. In cream it would look like the highlight, so on a TV it's only lighter than the others then. */
+@Composable private fun full(main: Boolean) = main && (LocalAccent.current != C.cream || !Form.tv)
+@Composable fun Btn(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, key: String = text, icon: String? = null, main: Boolean = false, first: Boolean = false, tall: Boolean = false, onLong: (() -> Unit)? = null) { val full = full(main)
+    Press(key, onClick, if (tall) modifier.height(if (Form.phone) 54.dp else 48.dp) else modifier, onLong, first, round = 28.dp, back = if (full) LocalAccent.current else if (main) C.linen.copy(alpha = .34f) else C.button, halo = main) { f ->
+        Row(Modifier.align(Alignment.Center).padding(start = if (icon == null) 20.dp else if (tall) 20.dp else 16.dp, end = if (tall) 24.dp else 20.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (tall) 10.dp else 8.dp)) {
+            val c = if (f || full) C.ink else C.linen
+            if (icon != null) Icon(icon, c, if (tall) 21.dp else 18.dp)
+            T(text, size = if (tall) 17 else 15, weight = if (tall || main) FontWeight.SemiBold else FontWeight.Medium, color = c, lines = 1)
         }
+    } }
+
+/** A round button with only a picture on it. Its name shows under it while it's highlighted, and all the time on a phone. */
+@Composable fun Round(icon: String, name: String, onClick: () -> Unit, modifier: Modifier = Modifier, key: String = name, onLong: (() -> Unit)? = null) {
+    var lit by remember { mutableStateOf(false) }
+    if (Form.phone) Press(key, onClick, modifier, onLong, round = 12.dp, label = name) { f -> Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { Icon(icon, if (f) C.ink else C.linen, 24.dp); T(name, size = 12, color = if (f) C.ink else C.linen, lines = 1, center = true) } }
+    else Box(modifier.size(44.dp)) {
+        Press(key, onClick, Modifier.size(44.dp).onFocusChanged { lit = it.hasFocus }, onLong, round = 22.dp, back = C.button, halo = true, label = name) { f -> Box(Modifier.fillMaxSize(), Alignment.Center) { Icon(icon, if (f) C.ink else C.linen, 20.dp) } }
+        if (lit) T(name, Modifier.align(Alignment.BottomCenter).wrapContentWidth(unbounded = true).offset(y = 26.dp).clearAndSetSemantics { }, 13, lines = 1)
     }
+}
 
 private val paths = mapOf(
-    "home" to "M4 11 L12 4 L20 11 V20 H14 V14 H10 V20 H4 Z",
-    "discover" to "M3 5 H11 V11 H3 Z M13 5 H21 V11 H13 Z M3 13 H11 V19 H3 Z M13 13 H21 V19 H13 Z",
     "bell" to "M12 2 A1.5 1.5 0 0 1 13.5 3.5 V4.2 A6 6 0 0 1 18 10 V15 L20 17 V18 H4 V17 L6 15 V10 A6 6 0 0 1 10.5 4.2 V3.5 A1.5 1.5 0 0 1 12 2 Z M10 19.5 H14 A2 2 0 0 1 10 19.5 Z",
     "rec" to "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M12 5 A7 7 0 1 1 12 19 A7 7 0 1 1 12 5 Z M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 Z",
-    "live" to "M7.4 2 L12 6 L16.6 2 L18 3.4 L15.4 6 H21 V19 H3 V6 H8.6 L6 3.4 Z M5 8 V17 H19 V8 Z M10 9.5 L15 12.5 L10 15.5 Z",
-    "search" to "M10 4 A6 6 0 1 0 10 16 A6 6 0 1 0 10 4 Z M10 6 A4 4 0 1 1 10 14 A4 4 0 1 1 10 6 Z M14.2 15.6 L15.6 14.2 L21 19.6 L19.6 21 Z",
-    "library" to "M4 4 H7 V20 H4 Z M9 4 H12 V20 H9 Z M14 5 L17 4.2 L21 19 L18.1 19.8 Z",
-    "calendar" to "M4 6 H7 V4 H9 V6 H15 V4 H17 V6 H20 V20 H4 Z M6 10 V18 H18 V10 Z",
-    "open" to "M11 4 H13 V13 L16.5 9.5 L18 11 L12 17 L6 11 L7.5 9.5 L11 13 Z M4 18 H20 V20 H4 Z",
-    "settings" to "M4 6 H13 V4 H16 V6 H20 V8 H16 V10 H13 V8 H4 Z M4 15 H8 V13 H11 V15 H20 V17 H11 V19 H8 V17 H4 Z",
     "play" to "M7 4 L20 12 L7 20 Z", "pause" to "M6 5 H10 V19 H6 Z M14 5 H18 V19 H14 Z",
     "next" to "M5 5 L15 12 L5 19 Z M16 5 H19 V19 H16 Z", "check" to "M4 12.5 L5.8 10.7 L10 14.9 L18.7 6.2 L20.5 8 L10 18.5 Z",
     "grow" to "M3 5 H21 V19 H3 Z M5 7 V17 H19 V7 Z M7 9 H13 V11 H9 V15 H7 Z", "close" to "M6.4 5 L12 10.6 L17.6 5 L19 6.4 L13.4 12 L19 17.6 L17.6 19 L12 13.4 L6.4 19 L5 17.6 L10.6 12 L5 6.4 Z",
     "plus" to "M11 5 H13 V11 H19 V13 H13 V19 H11 V13 H5 V11 H11 Z", "mic" to "M12 3 A3 3 0 0 1 15 6 V11 A3 3 0 0 1 9 11 V6 A3 3 0 0 1 12 3 Z M6 11 H8 A4 4 0 0 0 16 11 H18 A6 6 0 0 1 13 16.9 V20 H11 V16.9 A6 6 0 0 1 6 11 Z",
-    "subs" to "M3 5 H21 V19 H3 Z M6 11 V13 H11 V11 Z M13 11 V13 H18 V11 Z M6 14.5 V16.5 H14 V14.5 Z M16 14.5 V16.5 H18 V14.5 Z", "more" to "M4 10 H8 V14 H4 Z M10 10 H14 V14 H10 Z M16 10 H20 V14 H16 Z",
+    "subs" to "M3 5 H21 V19 H3 Z M6 11 V13 H11 V11 Z M13 11 V13 H18 V11 Z M6 14.5 V16.5 H14 V14.5 Z M16 14.5 V16.5 H18 V14.5 Z", "more" to "M5 10.2 A1.8 1.8 0 1 0 5 13.8 A1.8 1.8 0 1 0 5 10.2 Z M12 10.2 A1.8 1.8 0 1 0 12 13.8 A1.8 1.8 0 1 0 12 10.2 Z M19 10.2 A1.8 1.8 0 1 0 19 13.8 A1.8 1.8 0 1 0 19 10.2 Z", "starred" to "M12 4 L14.5 9.2 L20.2 10 L16.1 14 L17.1 19.6 L12 16.9 L6.9 19.6 L7.9 14 L3.8 10 L9.5 9.2 Z",
     "up" to "M12 5 L20 17 H4 Z", "down" to "M12 19 L4 7 H20 Z", "left" to "M5 12 L17 4 V20 Z", "right" to "M19 12 L7 20 V4 Z", "ok" to "M12 6 A6 6 0 1 0 12 18 A6 6 0 1 0 12 6 Z",
     "lock" to "M7 10 V7 A5 5 0 0 1 17 7 V10 H19 V20 H5 V10 Z M9.5 10 H14.5 V7 A2.5 2.5 0 0 0 9.5 7 Z",
 )
-@Composable fun Icon(name: String, color: Color, size: Dp = 22.dp) {
-    val path = remember(name) { PathParser().parsePathString(paths.getValue(name)).toPath().apply { fillType = PathFillType.EvenOdd } }
-    Canvas(Modifier.size(size)) { val s = this.size.width / 24f; drawScale(s, s, androidx.compose.ui.geometry.Offset.Zero) { drawPath(path, color) } }
+/** Pictures drawn with a line instead of filled in. */
+private val lines = mapOf(
+    "home" to "M4 11 L12 4 L20 11 V20 H14.5 V14 H9.5 V20 H4 Z", "live" to "M5 7 H19 A2 2 0 0 1 21 9 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V9 A2 2 0 0 1 5 7 Z M8 3 L12 7 L16 3",
+    "discover" to "M4 4 H11 V11 H4 Z M13 4 H20 V11 H13 Z M4 13 H11 V20 H4 Z M13 13 H20 V20 H13 Z", "search" to "M10.5 4.5 A6 6 0 1 0 10.5 16.5 A6 6 0 1 0 10.5 4.5 Z M15 15 L20.5 20.5",
+    "library" to "M5 4 V20 M10 4 V20 M14.5 4.5 L19 19.5", "calendar" to "M5.5 5.5 H18.5 A1.5 1.5 0 0 1 20 7 V18.5 A1.5 1.5 0 0 1 18.5 20 H5.5 A1.5 1.5 0 0 1 4 18.5 V7 A1.5 1.5 0 0 1 5.5 5.5 Z M4 10 H20 M8 3 V7 M16 3 V7",
+    "open" to "M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4.5 19.5 H19.5", "settings" to "M4 8 H13 M17 8 H20 M4 16 H7 M11 16 H20 M15 5.5 V10.5 M9 13.5 V18.5",
+    "check" to "M4.5 12.5 L10 18 L19.5 7", "close" to "M6 6 L18 18 M18 6 L6 18", "plus" to "M12 5 V19 M5 12 H19", "grow" to "M9 4 H4 V9 M15 4 H20 V9 M9 20 H4 V15 M15 20 H20 V15",
+    "subs" to "M5 5.5 H19 A2 2 0 0 1 21 7.5 V16.5 A2 2 0 0 1 19 18.5 H5 A2 2 0 0 1 3 16.5 V7.5 A2 2 0 0 1 5 5.5 Z M7 14.5 H12 M15 14.5 H17 M7 11 H9 M12 11 H17",
+    "menu" to "M4 7 H20 M4 12 H20 M4 17 H14", "back" to "M15 5 L8 12 L15 19", "again" to "M4 12 A8 8 0 1 0 6.6 6.1 M4 4 V8.5 H8.5", "cast" to "M4 9 V6 H20 V18 H14 M4 13 A5 5 0 0 1 9 18 M4 17.2 V18 H4.8",
+    "film" to "M5 5.5 H19 A1.5 1.5 0 0 1 20.5 7 V17 A1.5 1.5 0 0 1 19 18.5 H5 A1.5 1.5 0 0 1 3.5 17 V7 A1.5 1.5 0 0 1 5 5.5 Z M10 9.5 V14.5 L14.2 12 Z", "shuffle" to "M3.5 7 H7 L16 17 H20 M3.5 17 H7 L9.2 14.6 M13.6 9.7 L16 7 H20 M17.5 4.5 L20 7 L17.5 9.5 M17.5 14.5 L20 17 L17.5 19.5",
+    "people" to "M9 5 A3.2 3.2 0 1 0 9 11.4 A3.2 3.2 0 1 0 9 5 Z M3 19 A6 6 0 0 1 15 19 M15.5 5.4 A3.2 3.2 0 0 1 15.5 11 M17.5 13.6 A6 6 0 0 1 21 19", "sound" to "M4 9.5 V14.5 H7.5 L12 18.5 V5.5 L7.5 9.5 Z M15.5 9 A4 4 0 0 1 15.5 15 M18 6.5 A8 8 0 0 1 18 17.5",
+    "star" to "M12 4 L14.5 9.2 L20.2 10 L16.1 14 L17.1 19.6 L12 16.9 L6.9 19.6 L7.9 14 L3.8 10 L9.5 9.2 Z",
+)
+@Composable fun Icon(name: String, color: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) {
+    val path = remember(name) { PathParser().parsePathString(lines[name] ?: paths.getValue(name)).toPath().apply { fillType = PathFillType.EvenOdd } }
+    Canvas(modifier.size(size)) { val s = this.size.width / 24f; drawScale(s, s, androidx.compose.ui.geometry.Offset.Zero) { if (name in lines) drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round)) else drawPath(path, color) } }
 }
 
-val posterDp = mapOf("s" to 92, "m" to 112, "l" to 138)
+val posterDp = mapOf("s" to 88, "m" to 104, "l" to 128)
 /** A page's own poster size, or Home's when it hasn't been given one. */
 fun Settings.poster(page: Choice) = get(page).ifEmpty { get(P.posterSize) }
 
+/**
+ * Lets the chosen poster of a row open out into a wide picture, and moves what comes after it aside. Only the drawing changes: to the row every poster
+ * keeps its size, so nothing it measures can make it jump. `named` puts the title on the open picture, for rows with nothing else that says it.
+ */
+@Stable class Spread(private val scope: kotlinx.coroutines.CoroutineScope, val named: Boolean) {
+    private val open = mutableStateMapOf<Int, Animatable<Float, androidx.compose.animation.core.AnimationVector1D>>(); var extra by mutableFloatStateOf(0f)
+    fun chose(i: Int, on: Boolean) { val a = open.getOrPut(i) { Animatable(0f) }; scope.launch { a.animateTo(if (on) 1f else 0f, Motion.of(420)); if (!on) open -= i } }
+    fun of(i: Int) = open[i]?.value ?: 0f
+    fun aside(i: Int): Float { var x = 0f; for ((k, a) in open) if (k < i) x += a.value; return x * extra }
+}
+val LocalSpread = compositionLocalOf<Spread?> { null }
+
+/** How far something has been watched. */
+@Composable fun Played(part: Float, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x66FFFFFF))) { Box(Modifier.fillMaxHeight().fillMaxWidth(part).background(LocalAccent.current)) }
+
 @Composable fun Poster(t: Title, key: String, settings: Settings, onClick: () -> Unit, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null, onFocus: () -> Unit = {}, first: Boolean = false,
-    wide: Boolean = settings[P.backdrops], entry: Entry? = null, caption: String = "", size: String = settings[P.posterSize]) {
+    wide: Boolean = settings[P.backdrops], entry: Entry? = null, caption: String = "", size: String = settings[P.posterSize], /** Its number in a row whose posters open out. */ at: Int = -1, tall: Dp = posterDp.getValue(size).dp * 1.5f) {
     if (t.live) { ChannelTile(androidx.compose.ui.platform.LocalContext.current.applicationContext as App, t, key, onClick, modifier.width(158.dp), onLong, onFocus, first); return }
-    val h = posterDp.getValue(size).dp * 1.5f
-    val width = if (wide) h * 0.78f * 16 / 9 else h / 1.5f
-    val height = if (wide) h * 0.78f else h
+    val width = if (wide) tall * 0.78f * 16 / 9 else tall / 1.5f; val height = if (wide) tall * 0.78f else tall
+    val spread = LocalSpread.current.takeIf { at >= 0 }; val opens = spread != null && !wide && t.background.isNotEmpty(); val flip = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    var chosen by remember { mutableStateOf(false) }
+    if (opens) DisposableEffect(spread, at, chosen) { if (chosen) spread!!.chose(at, true); onDispose { if (chosen) spread!!.chose(at, false) } }
+    val showing by remember(spread, at) { derivedStateOf { (spread?.of(at) ?: 0f) > .01f } }; val p = entry?.videos?.get(entry.lastVideo); val under = !wide && (settings[P.titles] || spread == null && caption.isNotEmpty() && !Form.phone)
+    val aside = if (spread != null) Modifier.graphicsLayer { translationX = spread.aside(at) * if (flip) -1 else 1 } else Modifier
     Column(modifier.width(width)) {
-        Press(key, onClick, Modifier.size(width, height), onLong, first, round = 5.dp, grow = 1.07f, back = C.fold, ring = true, label = listOf(t.name.raw, caption, entry?.videos?.get(entry.lastVideo)?.let { if (it.watched && entry.next == null && entry.title.type != "series") tr("Watched") else "" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(", "), onFocus = onFocus) {
+        Press(key, onClick, Modifier.size(width, height).then(if (opens) Modifier.onFocusChanged { chosen = it.hasFocus } else Modifier), drawn = aside.then(if (!opens) Modifier else Modifier.layout { m, _ -> val w = width.roundToPx(); val h = height.roundToPx(); val more = tall.toPx() * 16 / 9 - w; if (spread!!.extra != more) spread.extra = more
+            val x = m.measure(Constraints.fixed(w + (more * spread.of(at)).toInt(), h)); layout(w, h) { x.placeRelative(0, 0) } }),
+            onLong = onLong, first = first, round = 7.dp, grow = if (opens) 1f else 1.05f, back = C.fold, ring = true, label = listOf(t.name.raw, caption, p?.let { if (it.watched && entry.next == null && entry.title.type != "series") tr("Watched") else "" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(", "), onFocus = onFocus) {
             T(t.name.raw, Modifier.align(Alignment.Center).padding(8.dp), 14, color = C.dust, lines = 4, center = true)
             val art = if (wide) t.background.ifEmpty { t.poster } else t.poster.ifEmpty { t.background }
             if (art.isNotEmpty()) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            val p = entry?.videos?.get(entry.lastVideo)
-            if (entry != null && entry.title.type != "series" && entry.next == null && p?.watched == true) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).background(LocalAccent.current, RoundedCornerShape(3.dp)).padding(2.dp)) { Icon("check", C.ink, 14.dp) }
+            if (opens && (chosen || showing)) AsyncImage(t.background, null, Modifier.fillMaxSize().graphicsLayer { alpha = spread!!.of(at) }, contentScale = ContentScale.Crop)
+            if (entry != null && entry.title.type != "series" && entry.next == null && p?.watched == true) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color(0xE60B1324), RoundedCornerShape(10.dp)).padding(4.dp)) { Icon("check", LocalAccent.current, 12.dp) }
             if ((androidx.compose.ui.platform.LocalContext.current.applicationContext as? App)?.see(t) == See.ASK) Box(Modifier.fillMaxSize().background(Color(0x99000000)), Alignment.Center) { Icon("lock", C.linen, 30.dp) }
-            if (p?.started == true) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(Color(0xCC000000))) { Box(Modifier.fillMaxHeight().fillMaxWidth(p.part).background(LocalAccent.current)) }
+            val name = wide || spread?.named == true
+            if ((wide || opens && showing) && (name || caption.isNotEmpty())) Column(Modifier.align(Alignment.BottomStart).graphicsLayer { alpha = if (wide) 1f else (spread!!.of(at) * 2 - 1).coerceAtLeast(0f) }.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9060A14)))).padding(12.dp, 22.dp, 12.dp, if (p?.started == true) 17.dp else 10.dp)) {
+                if (name) T(t.name.raw, size = 14, weight = FontWeight.SemiBold, lines = 1); if (caption.isNotEmpty()) T(caption, size = if (name) 13 else 14, weight = if (name) FontWeight.Normal else FontWeight.Medium, lines = 1)
+            }
+            if (p?.started == true && !Form.phone) Played(p.part, Modifier.align(Alignment.BottomStart).padding(if (wide || opens && showing) 12.dp else 7.dp, 8.dp))
         }
-        if (caption.isNotEmpty() || settings[P.titles] || wide) {
-            Spacer(Modifier.height(8.dp))
-            T(t.name.raw, size = 14, lines = 1)
-            if (caption.isNotEmpty()) T(caption, size = 13, color = C.dust, lines = 1)
-        }
+        if (Form.phone && p?.started == true) Played(p.part, Modifier.padding(top = 6.dp))
+        if (Form.phone && !under && !wide && caption.isNotEmpty()) T(caption, Modifier.padding(top = 6.dp), 12, color = C.dust, lines = 1)
+        if (under) Column(aside) { Spacer(Modifier.height(9.dp)); T(t.name.raw, size = 14, lines = 1); if (spread == null && caption.isNotEmpty()) T(caption, size = 13, color = C.dust, lines = 1) }
     }
 }
 
 /** Posters in rows and columns. The chosen row always rests at the top, so going sideways never moves the page and going down moves it by one whole row. */
 @OptIn(ExperimentalFoundationApi::class)
-@Composable fun PosterGrid(min: Dp, modifier: Modifier = Modifier, state: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(), edge: Dp = 32.dp, top: Dp = 10.dp, gap: Dp = 14.dp, content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit) {
+@Composable fun PosterGrid(min: Dp, modifier: Modifier = Modifier, state: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(), edge: Dp = side, top: Dp = 10.dp, gap: Dp = if (Form.phone) 12.dp else 16.dp, content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit) {
     val rest = with(androidx.compose.ui.platform.LocalDensity.current) { top.toPx() }
     CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides remember(rest) { RestAt(rest) }) {
-        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(min), modifier, state, PaddingValues(edge, top, 48.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(if (Form.phone) min(min, 104.dp) else min), modifier, state, PaddingValues(edge, top, wideSide, 40.dp), horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
     }
 }
 
@@ -277,17 +328,17 @@ private object Trim : coil3.transform.Transformation() {
 }
 
 /** A film's own lettering, or its name when there's none or it can't be read against this background. */
-@Composable fun NameArt(t: Title, height: Dp, size: Int, modifier: Modifier = Modifier) {
-    var ok by remember(t.key, t.logo) { mutableStateOf(t.logo.isNotEmpty() && !t.live) }; val behind = C.curtain
-    Box(modifier.height(height).semantics { heading() }, Alignment.CenterStart) {
-        if (ok) AsyncImage(coil3.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(t.logo).allowHardware(false).size(640).transformations(Trim).build(), t.name, Modifier.height(height).widthIn(max = 340.dp), alignment = Alignment.CenterStart, contentScale = ContentScale.Fit, onState = { s ->
+@Composable fun NameArt(t: Title, height: Dp, size: Int, modifier: Modifier = Modifier, wide: Dp = 340.dp, low: Boolean = false) {
+    var ok by remember(t.key, t.logo) { mutableStateOf(t.logo.isNotEmpty() && !t.live) }; val behind = LocalStage.current.tone ?: C.curtain; val seat = if (low) Alignment.BottomStart else Alignment.CenterStart
+    Box(modifier.height(height).semantics { heading() }, seat) {
+        if (ok) AsyncImage(coil3.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(t.logo).allowHardware(false).size(640).transformations(Trim).build(), t.name, Modifier.height(height).widthIn(max = wide), alignment = seat, contentScale = ContentScale.Fit, onState = { s ->
             if (s is coil3.compose.AsyncImagePainter.State.Error) ok = false
             else if (s is coil3.compose.AsyncImagePainter.State.Success) runCatching { val b = s.result.image.toBitmap(); val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height); if (Plate.behind(px, b.width, b.height, behind.toArgb()) != null) ok = false }
         }) else T((if (t.live) ChannelName.tidy(t.name) else t.name).raw, size = size, weight = FontWeight.Bold, lines = 2)
     }
 }
 
-@Composable fun Heading(text: String, modifier: Modifier = Modifier) = T(text, modifier, 18, FontWeight.SemiBold)
+@Composable fun Heading(text: String, modifier: Modifier = Modifier) = T(text, modifier, 17, FontWeight.SemiBold)
 
 @Composable fun Notice(title: String, text: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) = Column(modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     T(title, size = 22, weight = FontWeight.SemiBold); T(text, color = C.dust); Spacer(Modifier.height(4.dp)); action()
@@ -321,14 +372,30 @@ private object Trail {
 @Composable fun leaving(onClose: () -> Unit): () -> Unit = LocalStep.current?.let { s -> { Trail.stepBack(); s() } } ?: onClose
 
 /** `name` is what a screen reader says when it opens. */
-@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", high: Boolean = false, content: @Composable ColumnScope.() -> Unit) { val leave = leaving(onClose); val veil = LocalVeil.current; DisposableEffect(veil) { veil.menus++; onDispose { veil.menus-- } }; Dialog(leave, DialogProperties(usePlatformDefaultWidth = false)) {
+@Composable fun Panel(onClose: () -> Unit, width: Dp = 460.dp, name: String = "", high: Boolean = false, content: @Composable ColumnScope.() -> Unit) { val leave = leaving(onClose); val veil = LocalVeil.current; DisposableEffect(veil) { veil.menus++; onDispose { veil.menus-- } }
+    if (Form.phone) { LowPanel(leave, name, content); return }
+    Dialog(leave, DialogProperties(usePlatformDefaultWidth = false)) {
     val frame = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window; SideEffect { frame?.setDimAmount(0f) }
     // Up high, so the TV keyboard doesn't cover what it writes.
     if (high) { val w = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window; val y = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }; SideEffect { w?.setGravity(android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL); w?.attributes = w?.attributes?.also { it.y = y } } }
     BackHandler(onBack = leave)
     val come = remember { Animatable(0f) }; LaunchedEffect(Unit) { come.animateTo(1f, Motion.of(280)) }
-    Step(null) { Reading { FocusScope { Column(Modifier.graphicsLayer { alpha = come.value; val s = .94f + .06f * come.value; scaleX = s; scaleY = s }.width(width).heightIn(max = 470.dp).clip(RoundedCornerShape(10.dp)).background(C.fold).then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).padding(24.dp), content = content) } } }
+    Step(null) { Reading { FocusScope { Column(Modifier.graphicsLayer { alpha = come.value; val s = .94f + .06f * come.value; scaleX = s; scaleY = s }.width(width).heightIn(max = 470.dp).clip(RoundedCornerShape(18.dp)).background(C.fold).then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).padding(24.dp), content = content) } } }
 } }
+
+/** The same on a phone: a sheet from below, closed by tapping beside it or pushing it down. */
+@Composable private fun LowPanel(leave: () -> Unit, name: String, content: @Composable ColumnScope.() -> Unit) = Dialog(leave, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val frame = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window; SideEffect { frame?.setDimAmount(0f) }
+    BackHandler(onBack = leave)
+    val come = remember { Animatable(0f) }; LaunchedEffect(Unit) { come.animateTo(1f, Motion.of(340)) }; val scope = rememberCoroutineScope(); val pull = remember { Animatable(0f) }; val density = androidx.compose.ui.platform.LocalDensity.current
+    val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp); val high = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .86f
+    Step(null) { Reading { FocusScope { Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .5f * come.value) }.pointerInput(Unit) { detectTapGestures { leave() } }, Alignment.BottomCenter) {
+        Column(Modifier.graphicsLayer { translationY = (1 - come.value) * size.height + pull.value }.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = high).clip(shape).background(C.fold).pointerInput(Unit) { detectTapGestures { } }.then(tr(name).let { n -> if (n.isEmpty()) Modifier else Modifier.semantics { paneTitle = n } }).imePadding()) {
+            Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = { if (pull.value > with(density) { 90.dp.toPx() }) leave() else scope.launch { pull.animateTo(0f, Motion.of(220)) } }) { c, d -> c.consume(); scope.launch { pull.snapTo((pull.value + d).coerceAtLeast(0f)) } } }.padding(top = 10.dp, bottom = 12.dp), Alignment.Center) { Box(Modifier.size(40.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(C.linen.copy(alpha = .35f))) }
+            Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 18.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), content = content)
+        }
+    } } } }
+}
 
 class Item(val label: String, val chosen: Boolean = false, val note: String = "", val act: () -> Unit)
 
@@ -342,8 +409,8 @@ class Item(val label: String, val chosen: Boolean = false, val note: String = ""
     LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(items) { i, it ->
             Press("pick$i", { Trail.chose("$title|$help", i); if (!keep) onClose(); it.act() }, Modifier.fillMaxWidth(), first = i == start, on = if (items.any { x -> x.chosen }) it.chosen else null) { f ->
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(26.dp)) { if (it.chosen) Icon("check", if (f) C.ink else LocalAccent.current, 17.dp) }
+                Row(if (Form.phone) Modifier.padding(vertical = 13.dp) else Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!Form.phone || items.any { x -> x.chosen }) Box(Modifier.width(26.dp)) { if (it.chosen) Icon("check", if (f) C.ink else LocalAccent.current, 17.dp) }
                     Column { T(it.label, color = if (f) C.ink else C.linen, lines = 2); if (it.note.isNotEmpty()) T(it.note, size = 13, color = if (f) C.ink else C.dust, lines = 2) }
                 }
             }
@@ -353,7 +420,7 @@ class Item(val label: String, val chosen: Boolean = false, val note: String = ""
 
 @Composable fun Confirm(title: String, text: String, yes: String, onClose: () -> Unit, no: String = "Cancel", act: () -> Unit) { val cancel = leaving(onClose); Panel(onClose, name = "${tr(title)}. ${tr(text)}".raw) {
     T(title, size = 20, weight = FontWeight.SemiBold); T(text, Modifier.padding(top = 6.dp, bottom = 18.dp), color = C.dust)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(yes, { onClose(); act() }, main = true, first = true); Btn(no, cancel) }
+    Acts { Btn(yes, { onClose(); act() }, main = true, first = true); Btn(no, cancel) }
 } }
 
 /** The way back to the side menu, for something with other choices lying lower on that side. */
@@ -369,7 +436,7 @@ val LocalMenu = staticCompositionLocalOf { FocusRequester.Default }
             android.view.KeyEvent.KEYCODE_DPAD_UP -> mover.moveFocus(FocusDirection.Up); android.view.KeyEvent.KEYCODE_DPAD_DOWN -> mover.moveFocus(FocusDirection.Down)
             android.view.KeyEvent.KEYCODE_DPAD_LEFT -> value.isEmpty() && mover.moveFocus(FocusDirection.Left); android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> value.isEmpty() && mover.moveFocus(FocusDirection.Right); else -> false
         } }
-        .border(2.dp, if (focused) LocalAccent.current else C.raised, RoundedCornerShape(6.dp)).background(C.curtain, RoundedCornerShape(6.dp)).padding(14.dp, 12.dp),
+        .border(2.dp, if (focused) LocalAccent.current else Color.Transparent, RoundedCornerShape(24.dp)).background(C.button, RoundedCornerShape(24.dp)).padding(20.dp, 11.dp),
         textStyle = TextStyle(C.linen, 18.sp), singleLine = true, cursorBrush = SolidColor(LocalAccent.current),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (digits) KeyboardType.NumberPassword else if (secret) KeyboardType.Password else KeyboardType.Text, imeAction = ImeAction.Done, autoCorrectEnabled = false),
@@ -383,7 +450,7 @@ val LocalMenu = staticCompositionLocalOf { FocusRequester.Default }
         Spacer(Modifier.height(14.dp))
         Field(v, { v = it }, hint, { onClose(); act(v) }, secret = secret, digits = digits, first = true)
         Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn(save, { onClose(); act(v) }, main = true); Btn("Cancel", cancel) }
+        Acts { Btn(save, { onClose(); act(v) }, main = true); Btn("Cancel", cancel) }
     }
 }
 
@@ -412,22 +479,23 @@ private val lockKeys = mapOf(
 /** Four presses on the remote instead of digits. `show` draws each arrow, for choosing a lock; otherwise only a dot, so nobody in the room can read it. */
 @Composable fun KeyPad(title: String, show: Boolean, onClose: () -> Unit, act: (String) -> String?) {
     var got by remember { mutableStateOf("") }; var wrong by remember { mutableStateOf("") }; val ask = remember { FocusRequester() }
+    fun press(c: Char) { wrong = ""; got += c; if (got.length == 4) { val r = act(got); got = ""; if (r == null) onClose() else wrong = r } }
     Panel(onClose, 400.dp) {
         LaunchedEffect(Unit) { delay(60); runCatching { ask.requestFocus() } }
         Column(Modifier.focusRequester(ask).onPreviewKeyEvent { e ->
             val n = e.nativeKeyEvent; val k = lockKeys[n.keyCode] ?: return@onPreviewKeyEvent false
             if (n.action == android.view.KeyEvent.ACTION_DOWN && n.repeatCount == 0) {
-                wrong = ""; got += k.first
-                if (got.length == 4) { val r = act(got); got = ""; if (r == null) onClose() else wrong = r }
+                press(k.first)
             }
             true
         }.focusable().semantics { contentDescription = tr("${tr(title).opening}. ${got.length} of 4 pressed") }) {
             T(title, size = 20, weight = FontWeight.SemiBold)
             T(wrong.ifEmpty { "Press four buttons: up, down, left, right or OK. Back cancels." }, Modifier.padding(top = 4.dp, bottom = 16.dp), 14, color = if (wrong.isEmpty()) C.dust else C.bad)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { for (i in 0..3) Box(Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)).background(C.raised), Alignment.Center) {
+            Acts { for (i in 0..3) Box(Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)).background(C.raised), Alignment.Center) {
                 val c = got.getOrNull(i)
                 if (c != null) Icon(if (show) lockKeys.values.first { it.first == c }.second else "ok", LocalAccent.current, if (show) 28.dp else 18.dp)
             } }
+            if (!Form.tv) CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides LayoutDirection.Ltr) { Row(Modifier.padding(top = 18.dp), Arrangement.spacedBy(8.dp)) { for ((c, i) in lockKeys.values.distinct()) Press("lock$i", { press(c) }, Modifier.size(52.dp), round = 26.dp, back = C.button, label = if (i == "ok") "OK" else i.replaceFirstChar { it.uppercase() }) { Icon(i, C.linen, 20.dp, Modifier.align(Alignment.Center)) } } }
         }
     }
 }
@@ -456,6 +524,9 @@ private val lockKeys = mapOf(
     }
 }
 
+/** On a phone a page can simply be opened, where a TV shows a code to scan. */
+@Composable fun OpenPage(url: String) { val context = androidx.compose.ui.platform.LocalContext.current; Btn("Open the page", { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(if ("://" in url) url else "https://$url"))) } }, main = true) }
+
 /** Runs the phone page for as long as this is on screen. */
 @Composable fun PhoneCode(app: App, subs: Boolean = false, page: String = "", onReceive: (FromPhone) -> Unit) {
     val phone = remember { Phone(app, subs) { app.onMain { onReceive(it) } } }
@@ -463,6 +534,7 @@ private val lockKeys = mapOf(
     DisposableEffect(Unit) { runCatching { phone.start(30_000, true); url = phone.address()?.let { if (page.isEmpty()) it else "$it/$page" } }.onFailure { Log.add("Phone", "${it.message}") }; onDispose { phone.stop() } }
     val u = url
     if (u == null) T("Connect this TV to your network to use your phone.", color = C.dust)
+    else if (Form.phone) { if (!subs) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { T("From a computer on the same Wi-Fi, open ${u.removePrefix("http://").raw}", size = 14, color = C.dust); OpenPage(u) } }
     else Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
         Qr(u)
         Column(Modifier.widthIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { T("Scan with your phone", size = 18, weight = FontWeight.SemiBold); T("Your phone must be on the same Wi-Fi as the TV. Or open this address:", size = 14, color = C.dust); T(u.removePrefix("http://").raw, size = 14) }

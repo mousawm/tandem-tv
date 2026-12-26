@@ -43,7 +43,13 @@ class VlcPlayer(private val context: Context, private val s: Settings, private v
 
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
     private val focus = AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN).setAudioAttributes(AudioAttributes.Builder().setUsage(M.USAGE_MEDIA).setContentType(M.AUDIO_CONTENT_TYPE_MOVIE).build())
-        .setOnAudioFocusChangeListener({ c -> if (c == android.media.AudioManager.AUDIOFOCUS_LOSS || c == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) pause() }, main).build()
+        .setOnAudioFocusChangeListener({ c -> when (c) {
+            android.media.AudioManager.AUDIOFOCUS_LOSS -> pause()
+            // Something short, such as voice search. It goes on by itself, unless someone pressed pause or play meanwhile.
+            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (want) { pause(); lent = true }
+            android.media.AudioManager.AUDIOFOCUS_GAIN -> if (lent) play()
+        } }, main).build()
+    private var lent = false
 
     /** VLC keeps saying it's playing when a stream runs dry, so watch whether the clock moves. */
     private val tick = object : Runnable { override fun run() {
@@ -147,7 +153,7 @@ class VlcPlayer(private val context: Context, private val s: Settings, private v
     override fun handleSetMediaItems(items: MutableList<MediaItem>, index: Int, at: Long): ListenableFuture<*> { item = items.firstOrNull(); begin = if (at == M.TIME_UNSET) 0 else at; return done() }
     override fun handlePrepare(): ListenableFuture<*> { if (state == Player.STATE_IDLE) { state = Player.STATE_BUFFERING; begin() }; return done() }
     override fun handleSetPlayWhenReady(on: Boolean): ListenableFuture<*> {
-        want = on
+        want = on; lent = false
         if (on) AudioManagerCompat.requestAudioFocus(audio, focus)
         if (started && !over) { timeAt = SystemClock.elapsedRealtime(); if (on) mp.play() else if (mp.isPlaying) { time = now(); mp.pause() } }
         return done()

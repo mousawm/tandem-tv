@@ -68,7 +68,7 @@ object Lang {
     val rtl get() = code == "ar"
     val locale: Locale get() = if (code == "en") Locale.ENGLISH else Locale.forLanguageTag(code)
 
-    fun say(s: String): String = words?.of(s) ?: if (s.indexOf(MARK) < 0) s else s.replace(MARK.toString(), "")
+    fun say(said: String): String { val s = if (Form.tv) said else inHand[said] ?: said; val out = words?.of(s) ?: if (s.indexOf(MARK) < 0) s else s.replace(MARK.toString(), ""); return if (Form.tv) out else handy(s, out, code) }
 
     /** "auto" follows the TV. */
     fun resolve(want: String, tv: String): String = (if (want == "auto") tv else want).let { c -> if (offered.any { it.first == c }) c else "en" }

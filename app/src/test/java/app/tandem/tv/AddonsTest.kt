@@ -96,6 +96,18 @@ class NameTest {
 }
 
 class VoiceTest {
+    @Test fun saysWhoseLanguageItIs() {
+        val arab = setOf("SA", "EG", "KW", "")
+        assertEquals("ar-SA", Voice.tag("ar", listOf("US", "SA"), arab, "EG")); assertEquals("ar-EG", Voice.tag("ar", listOf("US", ""), arab, "EG")); assertEquals("ar-KW", Voice.tag("ar", listOf("KW", "SA"), arab, "EG"))
+        assertEquals("nb-NO", Voice.tag("no", listOf("US"), setOf("NO"), "NO")); assertEquals("tr", Voice.tag("tr", emptyList(), emptySet(), ""))
+        for (e in listOf(12, 13)) assertEquals("Voice search on this TV doesn't know that language.", Voice.why(e))
+    }
+    @Test fun saysWhyThereWasNoAnswer() {
+        assertEquals("It refused. It may need setting up, or an account.", excuse(Answered(403))); assertEquals("Its server has a problem. Try again later.", excuse(Answered(502))); assertEquals("Its server answered with error 418.", excuse(Answered(418)))
+        assertEquals("It took too long.", excuse(java.net.SocketTimeoutException())); assertEquals("It took too long.", excuse(java.io.InterruptedIOException("timeout"))); assertEquals("It sent something Tandem can't read.", excuse(org.json.JSONException("x"))); assertEquals("Tandem couldn't reach it.", excuse(java.net.UnknownHostException()))
+        assertEquals("The server answered 403", Answered(403).message)
+    }
+
     @org.junit.Test fun saysWhatWentWrong() {
         org.junit.Assert.assertEquals("Didn't catch that.", Voice.why(7)); org.junit.Assert.assertEquals("Didn't hear anything.", Voice.why(6))
         org.junit.Assert.assertEquals(Voice.why(2), Voice.why(1)); org.junit.Assert.assertEquals("Voice search didn't start.", Voice.why(99))

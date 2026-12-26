@@ -11,6 +11,7 @@ import java.security.SecureRandom
 
 /** What the phone page sent to the TV. */
 sealed interface FromPhone {
+    class Storage(val note: String) : FromPhone
     data class Magnet(val uri: String) : FromPhone
     class Torrent(val name: String, val data: ByteArray) : FromPhone
     class Channels(val list: ChannelList) : FromPhone
@@ -71,9 +72,10 @@ class Phone(private val app: App, private val subs: Boolean = false, private val
         "simkl" -> { app.onMain { app.settings.set(P.simklId, q["id"].orEmpty()) }; "Saved. Now choose Connect under Simkl on your TV." }
         "mal" -> { app.onMain { app.settings.set(P.malId, q["id"].orEmpty()); app.settings.set(P.malSecret, q["secret"].orEmpty()); listOf("verifier", "state").forEach { app.settings.put("mal.$it", null) }; app.addons.refresh() }; Thread.sleep(300); "Saved. Now sign in, under MyAnimeList below." }
         "malcode" -> { runBlocking { app.mal.finish(q["address"].orEmpty()) }; "Connected to MyAnimeList." }
+        "shared" -> { val s = runBlocking { app.plans.connect(q["url"].orEmpty().trim().ifEmpty { throw IllegalArgumentException("Enter the address of the folder first.") }, q["user"].orEmpty(), q["pass"].orEmpty()) }; onReceive(FromPhone.Storage(s)); s }
         "cloud" -> { app.onMain { val s = app.settings; s.set(P.cloudUrl, q["url"].orEmpty()); s.set(P.cloudUser, q["user"].orEmpty()); q["pass"]?.takeIf { it.isNotEmpty() }?.let { s.set(P.cloudPass, it) }; q["key"]?.takeIf { it.isNotEmpty() }?.let { s.set(P.cloudKey, it) } }; "Saved. Now choose Back up now on your TV." }
         "restore" -> { val f = files["file"] ?: throw IllegalArgumentException("Choose a backup file first."); val o = JSONObject(File(f).readText()); runBlocking { Backup.restore(app, o) }; "Restored." }
-        "app" -> { val f = files["file"]?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: throw IllegalArgumentException("Choose a file first."); Updates.hand(app, f); "Sent. Look at your TV." }
+        "app" -> { val f = files["file"]?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: throw IllegalArgumentException("Choose a file first."); if (!Updates.may(app)) throw IllegalArgumentException("Tandem isn't allowed to install apps yet. On the TV, open Update from your phone again."); Updates.hand(app, f); "Sent. Look at your TV." }
         else -> ""
     }
 
@@ -102,6 +104,7 @@ class Phone(private val app: App, private val subs: Boolean = false, private val
             part("Simkl", t("Create an app at simkl.com/settings/developer, choose the type for TVs and devices, then paste its client ID."), form("simkl", "Save Simkl code", field("id", "Simkl client ID", "Client ID", need))),
             part("MyAnimeList", t("Create an app at myanimelist.net/apiconfig with the redirect address ${Mal.BACK.raw}, then paste its client ID. The secret is only needed if you were given one.", Mal.BACK), form("mal", "Save MyAnimeList codes", field("id", "MyAnimeList client ID", "Client ID", need) + field("secret", "MyAnimeList client secret", "Client secret, if any", must))),
             if (!app.mal.ready || app.mal.connected) null else "<p>${t("1. Sign in and choose Allow. You then land on a page that doesn't open, which is expected.")}</p><a class=b href=\"${esc(app.mal.signIn())}\" target=_blank rel=noopener>${t("Sign in to MyAnimeList")}</a><p>${t("2. Copy that page's address and paste it here.")}</p>" + form("malcode", "Finish connecting", field("address", "Address of the page that didn't open", "${Mal.BACK}?code=…", need)),
+            part("Shared storage for recordings", t("A shared folder on a computer or NAS, or Nextcloud and other storage that speaks WebDAV. Leave the password empty to keep the one that's saved."), form("shared", "Connect", field("url", "Address of the folder", "smb://192.168.1.10/Videos or https://cloud.example.com", "$need value=\"${esc(app.plans.share?.address.orEmpty())}\"") + field("user", "User name", more = "value=\"${esc(app.plans.share?.user.orEmpty())}\"") + field("pass", "Storage password", more = must))),
             part("Cloud backup", t("A WebDAV folder on storage you already have, and a password that locks the backup. Leave a password empty to keep the one that's saved."), form("cloud", "Save storage details", field("url", "WebDAV address", "https://…", "$need value=\"${esc(app.settings[P.cloudUrl])}\"") + field("user", "User name", more = "value=\"${esc(app.settings[P.cloudUser])}\"") + field("pass", "Storage password", more = must) + field("key", "Backup password", "Backup password, 6 or more characters", "$must minlength=6"))),
             part("Backup", t("Add-ons, settings, Live TV channels and favourites, the options of children's profiles, and this profile's library. Account sign-ins aren't included. Add-on and channel list addresses are, with any password in them, so keep the file private."), "<a class=b href=\"/$key/backup.json\">${t("Download backup")}</a>", form("restore", "Restore backup", file("Backup file"), true)))
         return """<!doctype html><html lang="${Lang.code}"${if (Lang.rtl) " dir=rtl" else ""}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t("Send to your TV")}</title><style>
