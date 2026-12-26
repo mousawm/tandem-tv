@@ -73,8 +73,8 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     if (season < 0 && current != null) season = current.season
     var cast by remember { mutableStateOf<Device?>(null) }; var casting by remember { mutableStateOf(false) }
     fun go(ep: Episode?, over: Boolean = false, choose: Boolean = false, sure: Boolean = false) = nav.go(Route.Sources(t, ep, ep?.id ?: m?.defaultVideo?.ifEmpty { null } ?: t.id, over, choose, cast, sure))
-    val far = e.videos[e.lastVideo]?.takeIf { it.started && it.dur != 100_000L }; val mine = e.resuming && (current == null || current.id == e.lastVideo)
-    val play = when { mine && current != null && !plain -> "Continue ${current.code}"; mine && far != null -> "Continue from ${clock(far.pos)}"; mine -> "Continue"; current != null && !plain -> "Play ${current.code}"; else -> "Play" }
+    val far = e.videos[e.lastVideo]?.takeIf { it.started }; val mine = e.resuming && (current == null || current.id == e.lastVideo)
+    val play = when { mine && current != null && !plain -> "Continue ${current.code}"; mine && far != null -> "Continue from ${far.from(minutesOf(m?.runtime.orEmpty()))?.let(::clock) ?: "${(far.part * 100).toInt()}%"}"; mine -> "Continue"; current != null && !plain -> "Play ${current.code}"; else -> "Play" }
     val list = rememberLazyListState(); val deep by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 60 } }
     val facts = listOf(facts(t), m?.runtime.orEmpty(), if (Form.phone) "" else m?.country.orEmpty(), if (e.mine > 0) "You gave it ${e.mine} out of 10" else "").filter { it.isNotEmpty() }.joinToString("   ")
     /** Everything else to do with it, beside the button that plays it. */
@@ -251,7 +251,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     Press(key, onClick, Modifier.fillMaxWidth(), onLong, first = first, round = 14.dp, back = if (best) LocalAccent.current else if (off || Form.phone) Color.Transparent else C.glass) { lit -> val f = lit || best
         val main = if (f) C.ink else if (off) C.dust else C.linen; val dim = if (f) C.ink else C.dust
         Row(Modifier.padding(14.dp, 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            T(when (a.quality) { 2160 -> "4K"; 0 -> if (a.leads) "" else "?"; else -> "${a.quality}p" }, Modifier.width(62.dp), 20, FontWeight.Bold, main, 1)
+            T(when (a.quality) { 2160 -> "4K"; 0 -> if (a.leads) "" else "?"; else -> "${a.quality}p" }, /* Grows with the phone's letter size, so "1080p" always fits. */ Modifier.width(72.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale), 20, FontWeight.Bold, main, 1)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (best) T("Best match", color = main, weight = FontWeight.SemiBold, size = 16); T(a.called(name), color = main, lines = 2, size = if (best) 14 else 15)
                 T(listOfNotNull(if (played) "Played before" else null, a.addon, if (badges && a.tags.isNotEmpty()) a.tags.joinToString(" ") else null, x.filtered?.let { "filtered: ${it.lowercase()}" }, if (a.leads) (if (Link.of(a.external).let { it == null || it == Link.Other }) "opens another app" else "opens in Tandem") else null).joinToString("   "), size = 13, color = dim, lines = 1)
@@ -337,7 +337,7 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     val r = ask
     if (r != null) when (stage) {
         "p2p" -> Confirm("Before you play a torrent", "Torrents share as you watch: other people can see this TV's internet address, and parts of the film are uploaded to them. Only play what you have the right to.", "Continue", { stage = "" }) { s.set(P.p2pAsk, false); step(r, 1) }
-        "resume" -> { val p = app.library[r.title].videos[r.video]!!; Pick("Pick up where you left off?", listOf(Item(if (p.dur == 100_000L) "Resume at ${(p.part * 100).toInt()}%" else "Resume at ${clock(p.pos)}") { launchIt(r) }, Item("Start over") { launchIt(r.copy(from = 0)) }), { stage = "" }) }
+        "resume" -> { val p = app.library[r.title].videos[r.video]!!; Pick("Pick up where you left off?", listOf(Item(p.from(minutesOf(r.meta?.runtime.orEmpty()))?.let { "Resume at ${clock(it)}" } ?: "Resume at ${(p.part * 100).toInt()}%") { launchIt(r) }, Item("Start over") { launchIt(r.copy(from = 0)) }), { stage = "" }) }
         "opening" -> Panel({ stage = ""; scope.coroutineContext[Job]?.cancelChildren(); done() }) { T("Opening", size = 20, weight = FontWeight.SemiBold); T(waiting?.let { if (it.ready) "Filling the buffer, $filled%" else "Found ${it.known} people sharing this" } ?: "Starting the torrent engine", color = C.dust); Spacer(Modifier.height(12.dp)); Btn("Cancel", { stage = ""; scope.coroutineContext[Job]?.cancelChildren(); done() }, first = true) }
         "next" -> Panel({ stage = "" }) { T("Next episode", size = 20, weight = FontWeight.SemiBold); T("Looking for sources", color = C.dust); Spacer(Modifier.height(12.dp)); Btn("Cancel", { stage = "" }, first = true) }
         "which" -> Pick("Which player?", OtherApps.list(context).map { a -> Item(a.name.raw) { s.put(s.otherApp(r.title), a.pkg); launchIt(r) } }, { stage = ""; done() }, "Tandem remembers it. You can change it in Settings, under Playback.", keep = true)

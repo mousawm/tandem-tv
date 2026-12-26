@@ -43,6 +43,7 @@ type engine struct {
 	mu     sync.Mutex
 	items  map[metainfo.Hash]*item
 	lan    *lanDoor
+	next   *upNext
 }
 
 // lanDoor lets one other device on the home network read one file while it plays there.
@@ -147,6 +148,7 @@ func main() {
 	mux.HandleFunc("DELETE /torrent/{hash}", e.remove)
 	mux.HandleFunc("GET /stream/{hash}/{file}", e.stream)
 	mux.HandleFunc("GET /peek/{hash}/{file}", e.peek)
+	mux.HandleFunc("POST /ahead/{hash}/{file}", e.ahead)
 	mux.HandleFunc("POST /config", e.config)
 	mux.HandleFunc("POST /lan/{hash}/{file}", e.openLan)
 	mux.HandleFunc("DELETE /lan", e.closeLan)
@@ -260,10 +262,13 @@ const calm = 2 << 10
 // brisk is the most it ever loads, in KB/s. It's twice what the heaviest 4K film needs.
 const brisk = 24 << 10
 
+// plenty is how much of a film has to be ready before others may load.
+func (e *engine) plenty() int64 { return min(max(e.store.limit.Load()/4, 64*mb), 128*mb) }
+
 // pace slows the download while a good part of the buffer is ready, and frees it when that shrinks.
 func (e *engine) pace(ahead int64) {
 	most := brisk
-	if ahead > min(max(e.store.limit.Load()/4, 64*mb), 128*mb) {
+	if ahead > e.plenty() {
 		most = min(max(calm, int(e.used.Load()*2>>10)), brisk)
 	}
 	kb := int(e.downKB.Load())
@@ -476,7 +481,11 @@ func (e *engine) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	delete(e.items, it.t.InfoHash())
+	n := e.next
 	e.mu.Unlock()
+	if n != nil && n.it == it {
+		e.dropAhead(n)
+	}
 	it.t.Drop()
 	reply(w, 200, map[string]bool{"ok": true})
 }
@@ -638,6 +647,7 @@ func (e *engine) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pl := it.t.Info().PieceLength
+	e.taken(it, index)
 	big := file.Length() > 32*mb
 	if big {
 		e.pinEnds(it, st, file, pl)

@@ -91,7 +91,7 @@ private class Star(val title: Title, val entry: Entry?, val ep: Episode?)
     // The rows come in one after another; until a finger moves the pictures, the first one stays first.
     var moved by rememberSaveable { mutableStateOf(false) }; LaunchedEffect(pager) { pager.interactionSource.interactions.collect { moved = true } }; val lead = stars.firstOrNull()?.title?.key; LaunchedEffect(lead) { if (!moved && pager.currentPage != 0) pager.scrollToPage(0) }
     val now = stars.getOrNull(pager.currentPage)?.title; val paint = toneOf(now?.let { it.background.ifEmpty { it.poster } }.orEmpty()); SideEffect { nav.paint = paint.takeIf { stars.isNotEmpty() } }
-    val tall = LocalConfiguration.current.screenHeightDp.dp.let { (it * .68f).coerceIn(420.dp, 640.dp) }; var me by remember { mutableStateOf(false) }; val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val tall = LocalConfiguration.current.screenHeightDp.dp.let { (it * .65f).coerceIn(420.dp, 640.dp) }; var me by remember { mutableStateOf(false) }; val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(nav.again) { if (nav.again > 0) list.animateScrollToItem(0) }
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 20.dp)) {
         item(key = "stars") { if (stars.isEmpty()) Spacer(Modifier.height(top(0.dp) + 60.dp)) else Column(Modifier.fillMaxWidth()) {
@@ -100,8 +100,8 @@ private class Star(val title: Title, val entry: Entry?, val ep: Episode?)
                     Art(t.background.ifEmpty { t.poster }, paint, Modifier.fillMaxSize())
                     Column(Modifier.align(Alignment.BottomStart).padding(20.dp, 0.dp, 20.dp, 6.dp)) {
                         NameArt(t, 104.dp, 38, Modifier.padding(bottom = 10.dp), 300.dp, low = true); T(facts(t), Modifier.padding(bottom = 14.dp), 15, FontWeight.Medium, lines = 1)
-                        val p = x.entry?.takeIf { it.resuming }?.videos?.get(x.entry.lastVideo); val left = p?.takeIf { it.dur > 100_000 }?.let { it.dur - it.pos }
-                        val say = when { p != null && t.type == "series" -> x.entry.lastLabel.substringBefore("  ").takeIf { it.isNotEmpty() }?.let { "Continue $it" } ?: "Continue"; left != null -> "Continue, ${clock(left)} left"; p != null -> "Continue"; x.ep != null -> "Play ${x.ep.code}"; t.type == "series" -> "See episodes"; else -> "Play" }
+                        val p = x.entry?.takeIf { it.resuming }?.videos?.get(x.entry.lastVideo); val left = p?.left
+                        val say = when { p != null && t.type == "series" -> x.entry.lastLabel.substringBefore("  ").takeIf { it.isNotEmpty() }?.let { "Continue $it" } ?: "Continue"; left != null -> "Continue, $left left"; p != null -> "Continue"; x.ep != null -> "Play ${x.ep.code}"; t.type == "series" -> "See episodes"; else -> "Play" }
                         Btn(say, { nav.go(when { x.entry != null && (p != null || x.ep != null) -> resumeRoute(app, x.entry).let { if (it is Route.Sources) it.copy(sure = true) else it }; x.ep != null -> Route.Sources(t, x.ep, x.ep.id); t.type == "series" -> Route.Details(t); else -> Route.Sources(t, null, t.id) }) }, Modifier.fillMaxWidth(), key = "starplay", icon = if (say == "See episodes") null else "play", main = true, tall = true)
                     }
                 }

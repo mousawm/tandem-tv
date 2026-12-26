@@ -30,17 +30,19 @@ import java.io.File
 data class Plan(val id: String, val channel: Title, val name: String, val about: String, val start: Long, val stop: Long, val record: Boolean,
     /** "" waits, "now" is being recorded, "done" and "bad" are over. */ val state: String = "", val file: String = "", val size: Long = 0, val note: String = "", /** Where watching it stopped. */ val place: Long = 0, val length: Long = 0,
     /** The Rule that put it here. */ val rule: String = "", /** How long to go on after the end, or -1 for the usual. */ val extra: Long = -1,
-    /** The Share it belongs on, and its name there once it has moved. Until then `file` is where it is. */ val share: String = "", val there: String = "") {
+    /** The Share it belongs on, and its name there once it has moved. Until then `file` is where it is. */ val share: String = "", val there: String = "", /** Stays until someone deletes it, however many there are. */ val hold: Boolean = false) {
     val waits get() = state == "done" && share.isNotEmpty() && there.isEmpty() && file.isNotEmpty()
-    fun json(): JSONObject = JSONObject().put("id", id).put("channel", channel.json()).put("name", name).put("about", about).put("start", start).put("stop", stop).put("record", record).put("state", state).put("file", file).put("size", size).put("note", note).put("place", place).put("length", length).put("rule", rule).put("extra", extra).put("share", share).put("there", there)
+    fun json(): JSONObject = JSONObject().put("id", id).put("channel", channel.json()).put("name", name).put("about", about).put("start", start).put("stop", stop).put("record", record).put("state", state).put("file", file).put("size", size).put("note", note).put("place", place).put("length", length).put("rule", rule).put("extra", extra).put("share", share).put("there", there).put("hold", hold)
     companion object {
-        fun of(o: JSONObject) = Plan(o.str("id"), Title.of(o.getJSONObject("channel")), o.str("name"), o.str("about"), o.optLong("start"), o.optLong("stop"), o.optBoolean("record"), o.str("state"), o.str("file"), o.optLong("size"), o.str("note"), o.optLong("place"), o.optLong("length"), o.str("rule"), o.optLong("extra", -1), o.str("share"), o.str("there"))
+        fun of(o: JSONObject) = Plan(o.str("id"), Title.of(o.getJSONObject("channel")), o.str("name"), o.str("about"), o.optLong("start"), o.optLong("stop"), o.optBoolean("record"), o.str("state"), o.str("file"), o.optLong("size"), o.str("note"), o.optLong("place"), o.optLong("length"), o.str("rule"), o.optLong("extra", -1), o.str("share"), o.str("there"), o.optBoolean("hold"))
     }
 }
 
-/** Records a programme every time it's on. `skip` holds the start of ones that were taken off, `had` what was recorded, so repeats aren't. */
-data class Rule(val id: String, val channel: Title, val name: String, val skip: List<Long> = emptyList(), val had: List<String> = emptyList()) {
-    fun json(): JSONObject = JSONObject().put("id", id).put("channel", channel.json()).put("name", name).put("skip", JSONArray(skip)).put("had", JSONArray(had))
+/** Records a programme every time it's on. `skip` holds the start of ones that were taken off, `had` what was recorded, so repeats aren't. `most` is how many to keep, 0 for all or -1 for the usual. */
+data class Rule(val id: String, val channel: Title, val name: String, val skip: List<Long> = emptyList(), val had: List<String> = emptyList(), val most: Int = -1) {
+    fun json(): JSONObject = JSONObject().put("id", id).put("channel", channel.json()).put("name", name).put("skip", JSONArray(skip)).put("had", JSONArray(had)).put("most", most)
+    /** The recordings that make way for newer ones when only `n` are kept. Ones to hold on to don't count. */
+    fun old(plans: List<Plan>, n: Int): List<Plan> = if (n <= 0) emptyList() else plans.filter { it.rule == id && it.state == "done" && !it.hold }.sortedByDescending { it.start }.drop(n)
     fun fits(name: String) = series(name) == series(this.name)
     /** What to call it: "Kitchen", not "Kitchen S01E02". */
     val title get() = name.replace(part, " ").trim(' ', '-', ':', '–', ',').ifEmpty { name }
@@ -54,7 +56,7 @@ data class Rule(val id: String, val channel: Title, val name: String, val skip: 
         return there.filter { p -> p.stop > now && p.start !in skip && left.none { it.start == p.start } && mark(p.name, p.about).let { it.isEmpty() || known.add(it) } } to gone
     }
     companion object {
-        fun of(o: JSONObject) = Rule(o.str("id"), Title.of(o.getJSONObject("channel")), o.str("name"), o.optJSONArray("skip").let { a -> List(a?.length() ?: 0) { a!!.getLong(it) } }, o.optJSONArray("had").strings())
+        fun of(o: JSONObject) = Rule(o.str("id"), Title.of(o.getJSONObject("channel")), o.str("name"), o.optJSONArray("skip").let { a -> List(a?.length() ?: 0) { a!!.getLong(it) } }, o.optJSONArray("had").strings(), o.optInt("most", -1))
         private val part = Regex("""(?i)\s*(\(.*?\)|\[.*?]|\bs\d+\s*:?e\d+\b.*|\b(season|series|episode|ep|saison|épisode|staffel|folge|temporada|episodio|sezon|bölüm)\.?\s*\d+.*|\d+\.\s*(bölüm|sezon).*|(الموسم|الحلقة|حلقة|ح)\s*[\d٠-٩]+.*)|^(new|live)\s*[:!]\s*""")
         /** The name without what changes from one episode to the next. */
         fun series(name: String) = Hints.plain(name.replace(part, " ")).ifEmpty { Hints.plain(name) }
@@ -76,10 +78,14 @@ class Plans(private val app: App) {
     /** How long to record before the start and after the end. Clocks differ and programmes run over. */
     var early by mutableLongStateOf(EARLY); private set
     var late by mutableLongStateOf(LATE); private set
+    /** How many recordings of a programme to keep when every episode is recorded, or 0 for all. */
+    var most by mutableIntStateOf(0); private set
+    /** The recording that's being watched, which isn't deleted meanwhile. */
+    var open = ""
     /** Storage recordings are or were kept on. The last is the one in use. */
     private val shares = mutableStateListOf<Share>(); val share get() = shares.lastOrNull(); val shared = Shared(app)
-    init { runCatching { val o = JSONObject(store.readText()); shares += o.optJSONArray("shares").objects().map { Share.of(it) }; drive = o.str("drive"); early = o.optLong("early", EARLY); late = o.optLong("late", LATE); rules += o.optJSONArray("rules").objects().map { Rule.of(it) }; list += o.optJSONArray("list").objects().map { Plan.of(it) } } }
-    private fun save() = writeSafely(store, JSONObject().put("drive", drive).put("early", early).put("late", late).put("shares", JSONArray(shares.map { it.json() })).put("rules", JSONArray(rules.map { it.json() })).put("list", JSONArray(list.map { it.json() })).toString())
+    init { runCatching { val o = JSONObject(store.readText()); shares += o.optJSONArray("shares").objects().map { Share.of(it) }; drive = o.str("drive"); early = o.optLong("early", EARLY); late = o.optLong("late", LATE); most = o.optInt("most"); rules += o.optJSONArray("rules").objects().map { Rule.of(it) }; list += o.optJSONArray("list").objects().map { Plan.of(it) } } }
+    private fun save() = writeSafely(store, JSONObject().put("drive", drive).put("early", early).put("late", late).put("most", most).put("shares", JSONArray(shares.map { it.json() })).put("rules", JSONArray(rules.map { it.json() })).put("list", JSONArray(list.map { it.json() })).toString())
     fun use(d: String) { drive = d; save() }
     fun shareOf(p: Plan) = shares.firstOrNull { it.id == p.share }
     /** Tries the storage, and records to it from now on. An empty password keeps the saved one. */
@@ -125,6 +131,18 @@ class Plans(private val app: App) {
     /** Deletes it wherever it is. */
     suspend fun erase(p: Plan) { if (p.there.isNotEmpty()) shareOf(p)?.let { shared.delete(it, p.there) }; drop(get(p.id) ?: return) }
 
+    fun mostOf(r: Rule) = if (r.most >= 0) r.most else most
+    /** What would be deleted if only `n` were kept: of one programme, or of all that go by the usual number. */
+    fun spare(n: Int, r: Rule? = null) = (if (r != null) listOf(r) else rules.filter { it.most < 0 }).sumOf { it.old(list, n).size }
+    fun most(n: Int, r: Rule? = null) { if (r == null) most = n else change(r.id) { it.copy(most = n) }; save(); tidy() }
+    private var tidying: Job? = null
+    /** Deletes the oldest recordings of programmes that have more than they should. One on a drive or storage that can't be reached waits until it can. */
+    fun tidy() { if (tidying?.isActive == true) return
+        tidying = app.scope.launch { for (r in rules.toList()) for (p in r.old(list, mostOf(r))) {
+            if (p.id == open || moving?.first == p.id || p.file.isNotEmpty() && !File(p.file).exists() || p.there.isNotEmpty() && shareOf(p) == null) continue
+            try { erase(p); Log.add("Recording", "Deleted ${p.name}, to keep the last ${mostOf(r)}") } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.add("Recording", "Couldn't delete ${p.name}: ${e.message}") }
+        } } }
+
     fun extra(before: Long = early, after: Long = late) { early = before; late = after; save(); wake() }
     /** When recording begins and ends. */
     fun from(p: Plan) = p.start - early
@@ -146,6 +164,7 @@ class Plans(private val app: App) {
             list.removeAll(gone); add.forEach { p -> list += Plan(java.lang.Long.toString(System.nanoTime(), 36), r.channel, p.name, p.about, p.start, p.stop, true, rule = r.id) }; news = true
         }
         if (news) { save(); wake() }
+        tidy()
     }
     private fun keep(p: Plan) = change(p.rule) { r -> val m = Rule.mark(p.name, p.about); if (m.isEmpty() || m in r.had) r else r.copy(had = (r.had + m).takeLast(300)) }
     /** The guide is too old to go by. */
@@ -247,7 +266,8 @@ class Recorder : Service() {
         var stop = end(); var full = false; var path = first.file; var why = ""; var ended = false; var tries = 0; var size = old?.length() ?: 0; val had = size; Log.add("Recording", "Started ${first.name}")
         val client = app.net.client.newBuilder().cache(null).readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build()
         val tape = Tape(client, { ext -> (old?.takeIf { it.extension == ext } ?: File(dir, "${Plans.name(first)}.$ext").let { f -> if (f.exists()) File(dir, "${Plans.name(first)} $id.$ext") else f }).also { path = it.path } }, { full || System.currentTimeMillis() >= stop }, { size = had + it }); tapes[id] = tape
-        val watch = app.scope.launch { while (true) { delay(5000); stop = end(); full = dir.usableSpace < Plans.ROOM; if (System.currentTimeMillis() >= stop || full) tape.cut(); plan()?.let { if (it.size != size) app.plans.put(it.copy(size = size, file = path)) } } }
+        // The file is noted within a second, so one that was cut off early is found again and not left lying about.
+        val watch = app.scope.launch { var n = 0; while (true) { delay(if (n++ < 5) 1000 else 5000); stop = end(); full = dir.usableSpace < Plans.ROOM; if (System.currentTimeMillis() >= stop || full) tape.cut(); plan()?.let { if (it.size != size) app.plans.put(it.copy(size = size, file = path)) } } }
         try {
             while (System.currentTimeMillis() < stop && !full && !ended) {
                 val before = tape.size
@@ -263,7 +283,7 @@ class Recorder : Service() {
         } finally {
             watch.cancel(); tape.close()
             // Going on after the app was closed is left to the next start.
-            if (currentCoroutineContext().isActive) { val ok = size > 0; plan()?.let { app.plans.put(it.copy(state = if (ok) "done" else "bad", file = if (ok) path else "", size = size, stop = System.currentTimeMillis(), share = if (ok && app.plans.drive == "shared") app.plans.share?.id.orEmpty() else "", note = if (full) "The drive is full, so it stopped early." else if (ok) "" else why)) }; Log.add("Recording", "Finished ${first.name}, ${size / 1_000_000} MB") }
+            if (currentCoroutineContext().isActive) { val ok = size > 0; plan()?.let { app.plans.put(it.copy(state = if (ok) "done" else "bad", file = if (ok) path else "", size = size, stop = System.currentTimeMillis(), share = if (ok && app.plans.drive == "shared") app.plans.share?.id.orEmpty() else "", note = if (full) "The drive is full, so it stopped early." else if (ok) "" else why)) }; Log.add("Recording", "Finished ${first.name}, ${size / 1_000_000} MB"); app.plans.tidy() }
         }
     }
 
@@ -277,6 +297,17 @@ class Recorder : Service() {
 /** Choices for the time around a recording, in minutes. */
 val BEFORE = listOf(0, 1, 2, 5, 10); val AFTER = listOf(0, 3, 5, 10, 15, 30, 60, 120)
 fun extraTime(ms: Long) = if (ms == 0L) "None" else span(ms / 1000)
+/** Choices for how many recordings of a programme to keep. */
+val MOST = listOf(0, 1, 2, 3, 5, 10, 20, 50)
+fun mostText(n: Int) = if (n == 0) "All" else if (n == 1) "Only the last one" else "The last $n"
+/** Asks how many to keep, and once more when that deletes some right away. */
+@Composable fun MostPick(app: App, r: Rule?, onClose: () -> Unit) {
+    var sure by remember { mutableStateOf<Int?>(null) }; val plans = app.plans; val now = r?.let { x -> plans.rules.firstOrNull { it.id == x.id } }
+    fun set(n: Int) { if (plans.spare(if (n < 0) plans.most else n, now) > 0) sure = n else { plans.most(n, now); onClose() } }
+    val n = sure
+    if (n != null) { val k = plans.spare(if (n < 0) plans.most else n, now); Step({ sure = null }) { Confirm(if (k == 1) "Delete the oldest recording now?" else "Delete the $k oldest recordings now?", "There are more than you want to keep. This can't be undone.", "Delete", { sure = null }) { plans.most(n, now); onClose() } } }
+    else Pick("Episodes to keep", (if (now == null) emptyList() else listOf(Item("As in Settings", now.most < 0, mostText(plans.most)) { set(-1) })) + MOST.map { m -> Item(mostText(m), (now?.most ?: plans.most) == m) { set(m) } }, onClose, "When there are more, the oldest is deleted. To keep one whatever happens, choose it under Recorded.", keep = true)
+}
 
 /** What can be done about a programme that's still to come or on now. */
 @Composable fun PlanButtons(app: App, t: Title, p: Programme) {
@@ -288,10 +319,10 @@ fun extraTime(ms: Long) = if (ms == 0L) "None" else span(ms / 1000)
 
 /** Recordings, and what's still to come. */
 @Composable fun PlansPage(app: App, nav: Nav, modifier: Modifier = Modifier) {
-    var sel by remember { mutableStateOf<String?>(null) }; var sure by remember { mutableStateOf(false) }; var rule by remember { mutableStateOf<Rule?>(null) }; var longer by remember { mutableStateOf(false) }; val limited = app.profile?.limited == true
+    var sel by remember { mutableStateOf<String?>(null) }; var sure by remember { mutableStateOf(false) }; var rule by remember { mutableStateOf<Rule?>(null) }; var longer by remember { mutableStateOf(false) }; var most by remember { mutableStateOf(false) }; val limited = app.profile?.limited == true
     val all = app.plans.list.filter { app.mayShow(it.channel) }; val coming = all.filter { it.state in setOf("", "now") }.sortedBy { it.start }; val done = all.filter { it.state !in setOf("", "now") }.sortedByDescending { it.start }
     val scope = rememberCoroutineScope(); var bad by remember { mutableStateOf<Pair<Plan, String>?>(null) }; var busy by remember { mutableStateOf("") }; val plans = app.plans
-    fun start(p: Plan, url: String) { nav.go(Route.Play(PlayRequest(Title("past", "${p.channel.id}@rec:${p.id}", p.name, p.channel.poster, about = p.about), null, "rec:${p.id}", Source(ChannelName.tidy(p.channel.name), p.name, p.name, url, "", -1, emptyList(), emptyMap(), emptyList(), p.there.ifEmpty { File(p.file).name }, "", 0, p.size, -1, emptyList(), 0), null, emptyList(), p.place, /* VLC can't tell how long one is over a network. */ vlc = if (p.there.isEmpty()) null else false))) }
+    fun start(p: Plan, url: String) { plans.open = p.id; nav.go(Route.Play(PlayRequest(Title("past", "${p.channel.id}@rec:${p.id}", p.name, p.channel.poster, about = p.about), null, "rec:${p.id}", Source(ChannelName.tidy(p.channel.name), p.name, p.name, url, "", -1, emptyList(), emptyMap(), emptyList(), p.there.ifEmpty { File(p.file).name }, "", 0, p.size, -1, emptyList(), 0), null, emptyList(), p.place, /* VLC can't tell how long one is over a network. */ vlc = if (p.there.isEmpty()) null else false))) }
     fun play(p: Plan) { if (busy.isNotEmpty()) return; scope.launch { busy = p.id; try { start(p, plans.open(p)) } catch (e: CancellationException) { throw e } catch (e: Exception) { bad = p to (e.message ?: "That didn't work.") } finally { busy = "" } } }
     fun erase(p: Plan) { if (busy.isNotEmpty()) return; scope.launch { busy = p.id; try { plans.erase(p) } catch (e: CancellationException) { throw e } catch (e: Exception) { bad = p.copy(state = "erase") to (e.message ?: "That didn't work.") } finally { busy = "" } } }
     fun gone(p: Plan) = p.file.isNotEmpty() && !File(p.file).exists()
@@ -322,7 +353,7 @@ fun extraTime(ms: Long) = if (ms == 0L) "None" else span(ms / 1000)
                 } } } }
         rows("Recorded", done)
     }
-    rule?.let { r -> Pick(r.title.raw, listOfNotNull(Item("Watch the channel") { rule = null; nav.open(r.channel) }, if (limited) null else Item("Stop recording every episode", note = "Recordings you have stay.") { app.plans.forget(r); rule = null }), { rule = null }, "Repeats are left out when the guide numbers the episodes.", keep = true) }
+    rule?.let { r -> if (most) Step({ most = false }) { MostPick(app, r) { most = false } } else Pick(r.title.raw, listOfNotNull(Item("Watch the channel") { rule = null; nav.open(r.channel) }, if (limited) null else Item("Episodes to keep", note = mostText(plans.mostOf(plans.rules.firstOrNull { it.id == r.id } ?: r))) { most = true }, if (limited) null else Item("Stop recording every episode", note = "Recordings you have stay.") { app.plans.forget(r); rule = null }), { rule = null }, "Repeats are left out when the guide numbers the episodes.", keep = true) }
     sel?.let { id -> val p = app.plans.get(id) ?: run { sel = null; return@let }
         if (sure) Step({ sure = false }) { Confirm("Delete “${p.name.raw}”?", if (p.there.isEmpty()) "The recording is removed from the drive." else "The recording is removed from your shared storage.", "Delete", { sure = false }) { erase(p); sure = false; sel = null } }
         else if (longer) Step({ longer = false }) { Pick("Keep recording after the end", listOf(Item("As in Settings", p.extra < 0, extraTime(app.plans.late)) { app.plans.stretch(id, -1); longer = false }) + AFTER.map { m -> Item(extraTime(m * 60_000L), p.extra == m * 60_000L) { app.plans.stretch(id, m * 60_000L); longer = false } }, { longer = false }, "Handy when a match may run late.", keep = true) }
@@ -330,6 +361,7 @@ fun extraTime(ms: Long) = if (ms == 0L) "None" else span(ms / 1000)
             if ((p.file.isNotEmpty() || p.there.isNotEmpty()) && !gone(p) && p.size > 0) Item(if (p.state == "now") "Watch what's recorded" else if (p.place > 30_000) "Go on from ${clock(p.place)}" else "Watch") { sel = null; play(p) } else null,
             if (p.state == "done" && p.place > 30_000 && !gone(p)) Item("Start over") { sel = null; play(p.copy(place = 0)) } else null,
             if (p.waits && !limited && plans.moving?.first != p.id) Item("Move it now", note = if (File(p.file).exists()) plans.stuck else "") { sel = null; plans.hurry() } else if (p.state == "done" && !limited && p.file.isNotEmpty() && p.share.isEmpty() && !gone(p) && plans.share != null) Item("Move to your shared storage", note = plans.share!!.name.raw) { sel = null; plans.send(p) } else null,
+            if (!limited && p.state == "done" && (p.hold || plans.rules.any { it.id == p.rule && plans.mostOf(it) > 0 })) Item("Keep until I delete it", p.hold) { plans.put(p.copy(hold = !p.hold)); plans.tidy() } else null,
             if (p.state == "now") Item("Watch the channel") { sel = null; nav.open(p.channel) } else null,
             if (limited || !p.record || p.state !in setOf("", "now")) null else Item("Keep recording after the end", note = extraTime(if (p.extra >= 0) p.extra else app.plans.late)) { longer = true },
             if (limited && p.record) null else Item(when { p.state == "now" -> "Stop recording"; p.state == "" && p.record -> "Don't record"; p.state == "" -> "Don't remind me"; p.state == "bad" -> "Take off the list"; else -> "Delete" }) { if (p.state == "done") sure = true else { app.plans.drop(p); sel = null } },

@@ -210,6 +210,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     var since by remember { mutableStateOf<Long?>(null) }; var on by remember { mutableStateOf<Programme?>(null) }
     LaunchedEffect(t.key) { on = app.live.now(t); since = app.live.since(t) }
     var kids by remember { mutableStateOf(false) }; if (kids) { Step({ kids = false }) { KidsPick(app, t, onClose) }; return }
+    var pair by remember { mutableStateOf(false) }; if (pair) { Step({ pair = false }) { Beside(app, t, onClose, line) { x -> onClose(); app.live.line = line; nav.go(Route.Pair(Two(t, x))) } }; return }
     var one by remember { mutableStateOf<Programme?>(null) }; var long by remember { mutableStateOf(false) }
     one?.let { p -> val now = System.currentTimeMillis(); Step({ one = null }) { Panel({ one = null }, 480.dp) { T(p.name.raw, size = 20, weight = FontWeight.SemiBold); T("${day(p.start)}, ${hour(p.start)} – ${hour(p.stop)}   ${ChannelName.tidy(t.name)}".raw, Modifier.padding(vertical = 6.dp), 14, color = C.dust); T(p.about.raw, Modifier.padding(bottom = 16.dp), 15, lines = 8)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { Btn(if (now in p.start until p.stop) "Watch" else "Close", { one = null; if (now in p.start until p.stop) { onClose(); app.live.line = line; nav.open(t) } }, main = true, first = true); PlanButtons(app, t, p) } } }; return }
@@ -221,6 +222,7 @@ private class Found(val list: List<Title>, val groups: List<String> = emptyList(
     else if (l != null) Step({ today = null }) { Pick(ChannelName.tidy(t.name).raw, l.map { p -> Item(p.name.raw, System.currentTimeMillis() in p.start until p.stop, "${day(p.start)}, ${hour(p.start)}   ${p.about}".raw) { one = p } }, onClose, if (l.isEmpty()) "The guide has nothing for this channel." else "Choose one to record it or be reminded.", keep = true) }
     else Pick(ChannelName.tidy(t.name).raw, listOfNotNull(whole,
         Item("Watch") { onClose(); app.live.line = line; nav.open(t) },
+        if (t.type == "tv") Item("Watch beside another channel") { pair = true } else null,
         on?.takeIf { p -> since.let { it != null && p.start > it } }?.let { p -> Item("Watch from the start", false, p.name.raw) { again(p) } },
         if (since != null && app.live.guideAt > 0) Item("Earlier programmes") { scope.launch { val now = System.currentTimeMillis(); before = app.live.programmes(t, since!!, now).filter { it.stop <= now && it.start >= since!! }.reversed() } } else null,
         if (app.profile?.limited == true) null else app.plans.recording.firstOrNull { it.channel.key == t.key }.let { r -> if (r != null) Item("Stop recording", note = r.name.raw) { app.plans.drop(r); onClose() } else Item("Record", note = on?.let { "${it.name.opening}, or as long as you like" } ?: "As long as you like") { long = true } },
@@ -270,7 +272,7 @@ fun LazyListScope.livePage(app: App, note: String, line: @Composable (String, St
     val live = app.live
     item { T("Channel lists and guides are shared by all profiles. Channels from add-ons appear in Live TV by themselves.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
     item { Acts(Modifier.padding(bottom = 8.dp)) { Btn("Add channels", add, Modifier.head(), icon = "plus"); Btn("Add a guide", addGuide, icon = "plus") } }
-    if (note.isNotEmpty() || live.status.isNotEmpty()) item { T(note.ifEmpty { live.status }, Modifier.padding(8.dp).spoken(), color = C.dust) }
+    item { if (note.isNotEmpty() || live.status.isNotEmpty()) { T(note.ifEmpty { live.status }, Modifier.padding(8.dp).spoken(), color = C.dust) } }
     items(live.lists.toList(), key = { it.id }) { l -> line("cl${l.id}", l.name.raw, (if (l.url.isEmpty()) "Sent from a phone" else hostOf(l.url)).raw, "${l.count} channels") { sel(l) } }
     items(live.guides.toList(), key = { it }) { g -> line("cg$g", "Programme guide", hostOf(g).raw, if (live.guideAt > 0) "Read ${day(live.guideAt)}" else "") { sel(g) } }
     item { T("Guides are in the XMLTV format. Many channel lists bring their own.", Modifier.padding(top = 8.dp), 14, color = C.dust) }

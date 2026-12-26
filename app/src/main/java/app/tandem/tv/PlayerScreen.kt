@@ -38,16 +38,17 @@ import kotlinx.coroutines.*
 import okhttp3.Request
 import androidx.media3.common.C as M
 
-private const val TRAKT_LENGTH = 100_000L
 
 /** Turns a source into an address a player can open. */
 class Opened(val url: String, val hash: String, val file: Int, val files: List<TorrentFile>)
 
-suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
-    val s = r.source; app.leaving?.join()
-    if (!s.torrent) return Opened(s.url, "", -1, emptyList())
-    app.engine.freshen()
+/** `during` is the torrent of the film that's playing meanwhile, when this is only getting the next one ready. Nothing may disturb that one. */
+suspend fun open(app: App, r: PlayRequest, during: String? = null, onSwarm: (Swarm) -> Unit): Opened {
+    val s = r.source; if (during == null) app.leaving?.join()
+    if (!s.torrent) { if (during == null) app.engine.cool(); return Opened(s.url, "", -1, emptyList()) }
+    if (during == null) app.engine.freshen()
     val hash = app.engine.add(magnet = s.url.takeIf { it.startsWith("magnet:") }.orEmpty(), hash = s.hash, trackers = s.trackers, torrent = r.torrent)
+    if (during == null) { app.engine.asked = hash; if (app.engine.warm == hash) app.engine.warm = "" else app.engine.cool() }
     try {
         val end = System.currentTimeMillis() + 90_000
         var w = app.engine.swarm(hash)
@@ -65,11 +66,23 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             else -> videos.maxByOrNull { it.size }?.index
         } ?: throw java.io.IOException("There's no video in this torrent.")
         return Opened(app.engine.streamUrl(hash, f), hash, f, w.files)
-    } catch (e: Throwable) { withContext(NonCancellable) { app.engine.drop(hash) }; throw e }
+    } catch (e: Throwable) { if (hash != during && (during == null || hash != app.engine.asked)) withContext(NonCancellable) { app.engine.drop(hash) }; throw e }
+}
+
+/** Opens the next episode and loads its beginning, so it can start right away. When its source doesn't work this finds one that does. `during` is the torrent that's playing now. */
+suspend fun ready(app: App, n: PlayRequest, during: String): PlayRequest {
+    if (!app.settings[P.prefetchNext]) return n
+    for (x in (listOf(n.source) + n.others.filter { it.external.isEmpty() }).take(3)) {
+        val r = if (x === n.source) n else n.copy(source = x, others = n.others - x)
+        if (!x.torrent) return r
+        try { val o = open(app, r, during) {}; if (o.hash != during) app.engine.warm = o.hash; app.engine.ahead(o.hash, o.file); return r }
+        catch (e: java.io.IOException) { Log.add("Player", "Next episode: ${e.message}") }
+    }
+    return n
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-@Composable fun PlayerScreen(app: App, request: PlayRequest, onNext: (PlayRequest) -> Unit, onExit: () -> Unit, /** Only the picture, in a corner: no controls, no choices. */ tiny: Boolean = false, onCast: ((PlayRequest, Device) -> Unit)? = null, onShrink: () -> Unit = {}) {
+@Composable fun PlayerScreen(app: App, request: PlayRequest, onNext: (PlayRequest) -> Unit, onExit: () -> Unit, /** Only the picture, in a corner: no controls, no choices. */ tiny: Boolean = false, onCast: ((PlayRequest, Device) -> Unit)? = null, onBeside: (Title) -> Unit = {}, onShrink: () -> Unit = {}) {
     val context = LocalContext.current
     val s = app.settings
     val scope = rememberCoroutineScope()
@@ -147,7 +160,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             if (live) begin = M.TIME_UNSET
             else if (carry[0] > 0) begin = carry[0]
             else if (request.from > 0) begin = request.from
-            else if (request.from < 0 && saved?.started == true) { if (saved.dur == TRAKT_LENGTH) fraction = saved.part else begin = (saved.pos - 3_000).coerceAtLeast(0) }
+            else if (request.from < 0 && saved?.started == true) { if (saved.rough) fraction = saved.part else begin = (saved.pos - 3_000).coerceAtLeast(0) }
             val done = CompletableDeferred<Fault>(); restart[0] = done
             p.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
@@ -177,7 +190,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
                 if (app.sleepAt in 1 until System.currentTimeMillis() - 60_000) app.sleepAt = 0
                 while (true) {
                     if (n % 10 == 0) {
-                        if (p.isPlaying) app.watching(request)
+                        if (p.isPlaying) app.watching(request.title)
                         if (o.hash.isNotEmpty() && app.engine.exposed) done.complete(Fault(NoVpn().message!!, code = "VPN"))
                         if (began && !live && !slow && s[P.slow] != "off" && pace.check(android.os.SystemClock.elapsedRealtime(), p.playbackState == Player.STATE_BUFFERING && p.playWhenReady) && tried.size < 4 && request.others.any { it.key !in tried && it.key != source.key && it.external.isEmpty() }) {
                             Log.add("Player", "Too slow (${source.addon})"); if (s[P.slow] == "auto") launch(scope.coroutineContext) { swapSlow() } else { slow = true; pace.forget() }
@@ -247,6 +260,8 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
         }
     }
     DisposableEffect(Unit) { onDispose { (context as Activity).window.let { w -> w.attributes = w.attributes.apply { preferredDisplayModeId = 0 } }; app.publishWatchNext() } }
+
+    if (request.video.startsWith("rec:")) DisposableEffect(request.video) { val id = request.video.drop(4); app.plans.open = id; onDispose { if (app.plans.open == id) app.plans.open = ""; app.plans.tidy() } }
 
     // Pause when the app is left.
     val screen = remember { arrayOf<org.videolan.libvlc.util.VLCVideoLayout?>(null) }
@@ -370,16 +385,19 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
     LaunchedEffect(live) { if (live) while (true) { on = app.live.now(request.title); delay(30_000) } }
 
     // Work out the next episode near the end.
-    suspend fun look() {
-        nextLooked = true
-        next = nextOf(app, request, source, chosen)
-    }
-    fun goNext() { next?.let { n -> if (n.source.hash.isNotEmpty() && n.source.hash == opened?.hash) keep[0] = n.source.hash; onNext(n) } }
+    val looking = remember { arrayOf<Job?>(null) }; val gone = remember { booleanArrayOf(false) }
+    fun look(): Job = looking[0] ?: scope.launch {
+        val n = try { nextOf(app, request, source, chosen) } catch (e: java.io.IOException) { null }
+        next = n; nextLooked = true; if (n != null) next = ready(app, n, opened?.hash.orEmpty())
+    }.also { looking[0] = it }
+    DisposableEffect(Unit) { onDispose { if (!gone[0]) app.scope.launch { app.engine.cool() } } }
+    fun goNext() { next?.let { n -> gone[0] = true; app.engine.asked = n.source.hash; if (n.source.hash.isNotEmpty() && n.source.hash == opened?.hash) keep[0] = n.source.hash; onNext(n) } }
     val left = if (dur > 0) dur - pos else Long.MAX_VALUE
     val credits = segments.firstOrNull { it.kind == "outro" }?.takeIf { dur > 0 && dur - it.from < 600_000 }
     val card = maxOf(s.int(P.nextCard) * 1000L, credits?.let { dur - it.from } ?: 0)
     val early = if (s[P.prefetchNext]) maxOf(180_000L, card + 60_000) else card
     LaunchedEffect(dur > 0 && left < early || ended) { if ((dur > 0 && left < early || ended) && !nextLooked) look() }
+    LaunchedEffect(ended, nextLooked) { if (ended && ep != null && !nextLooked && s[P.nextAuto]) note = "Finding the next episode" else if (note == "Finding the next episode") note = "" }
     LaunchedEffect(ended, next, nextLooked) { if (ended) { if (app.sleepAfter) { app.sleepAfter = false; onExit() } else if (next != null && s[P.nextAuto]) goNext() else if (ep == null || (nextLooked && next == null)) { delay(1500); if (next == null) onExit() } } }
     val offer = next != null && !nextHidden && (ended || left < card) && !app.sleepAfter
 
@@ -421,7 +439,7 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (downPress) player?.pause(); true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (downPress) nudge(1, n.repeatCount); true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { if (downPress) nudge(-1, n.repeatCount); true }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> { if (downPress && n.repeatCount == 0) { if (next != null) goNext() else scope.launch { note = "Finding the next episode"; look(); note = ""; goNext() } }; true }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { if (downPress && n.repeatCount == 0) { if (next != null) goNext() else scope.launch { note = "Finding the next episode"; look(); while (!nextLooked) delay(100); note = ""; goNext() } }; true }
             KeyEvent.KEYCODE_CHANNEL_UP -> { if (downPress && n.repeatCount == 0) zap(1); true }
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (downPress && n.repeatCount == 0) zap(-1); true }
             KeyEvent.KEYCODE_CAPTIONS -> { if (downPress) panel = "subs"; true }
@@ -520,12 +538,14 @@ suspend fun open(app: App, r: PlayRequest, onSwarm: (Swarm) -> Unit): Opened {
         }, ::close, if (vlc != null && inside().isNotEmpty()) "Shown at the top of the picture. Tracks inside the video need ExoPlayer." else "Shown at the top of the picture.") }
         "cast" -> DevicePick(app, ::close) { d -> panel = ""; onCast?.invoke(request.copy(source = source, from = -1), d) }
         "channels" -> { val now = line.indexOfFirst { it.key == request.title.key }; Pick("Channels", line.drop((now - 100).coerceAtLeast(0)).take(300).map { t -> Item(ChannelName.tidy(t.name).raw, t.key == request.title.key) { if (t.key != request.title.key) tune(t) } }, ::close) }
+        "beside" -> Beside(app, request.title, ::close) { onBeside(it) }
         "audio" -> Pick("Audio", tracks.groups.filter { it.type == M.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { i -> val f = g.getTrackFormat(i)
             Item(listOfNotNull(langName(f.language ?: ""), f.label).joinToString(", "), g.isTrackSelected(i), listOf(f.sampleMimeType?.substringAfter('/')?.uppercase().orEmpty(), when (f.channelCount) { 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "" }, if (g.isTrackSupported(i)) "" else "not supported on this TV").filter { it.isNotEmpty() }.joinToString(", ")) {
                 Choices.put(s, request.title) { put("audio", lang2(f.language ?: "")).put("audioName", f.label.orEmpty()) }
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build() } } }, ::close)
         "more" -> Pick("Options", listOfNotNull(
             Item("Keep watching in a corner", note = "The rest of Tandem stays free to use") { panel = ""; onShrink() },
+            if (live && request.title.type == "tv") Item("Watch another channel beside it") { panel = "beside" } else null,
             Item("Speed", note = "${speed}x") { panel = "speed" }, Item("Sleep timer", note = if (app.sleepAfter) (if (ep == null) "At the end" else "After this episode") else if (app.sleepAt > 0) "Stops at ${hour(app.sleepAt)}" else "Off") { panel = "sleep" }, Item("Picture size", note = P.fit.options.first { it.first == fit }.second) { panel = "fit" },
             Item("Subtitle timing", note = if (shift == 0L) "In step" else "%+.1f seconds".format(shift / 1000.0)) { panel = "shift" },
             (second?.label ?: topIn.ifEmpty { null })?.let { Item("Second subtitle timing", note = "%+.1f seconds".format(topShift / 1000.0)) { panel = "shift2" } },

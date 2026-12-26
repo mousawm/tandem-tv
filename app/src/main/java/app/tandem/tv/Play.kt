@@ -43,7 +43,7 @@ suspend fun nextOf(app: App, r: PlayRequest, source: Source = r.source, vlc: Boo
 
 @OptIn(UnstableApi::class)
 object Players {
-    fun build(context: Context, app: App, headers: Map<String, String>, setup: Decoding = Decoding(), live: Boolean = false, dials: Dials = Dials(), top: (List<Cue>) -> Unit = {}): ExoPlayer {
+    fun build(context: Context, app: App, headers: Map<String, String>, setup: Decoding = Decoding(), live: Boolean = false, dials: Dials = Dials(), /** One of two pictures: it shares the memory and may be smaller. */ half: Boolean = false, top: (List<Cue>) -> Unit = {}): ExoPlayer {
         val s = app.settings
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildTextRenderers(context: Context, output: androidx.media3.exoplayer.text.TextOutput, looper: android.os.Looper, mode: Int, out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>) {
@@ -62,7 +62,8 @@ object Players {
             MediaCodecSelector.DEFAULT.getDecoderInfos(if (plain && mime == MimeTypes.VIDEO_DOLBY_VISION) MimeTypes.VIDEO_H265 else mime, secure, tunnel).filter { it.name !in setup.avoid }
         }
         val selector = Dials.Selector(context, dials).also { dials.selector = it }.apply {
-            setParameters(buildUponParameters().setTunnelingEnabled(s[P.tunnel] && !setup.noTunnel).apply {
+            setParameters(buildUponParameters().setTunnelingEnabled(s[P.tunnel] && !setup.noTunnel && !half).apply {
+                if (half) setMaxVideoSize(1920, 1080)
                 if (s[P.audioLang].isNotEmpty()) setPreferredAudioLanguage(s[P.audioLang])
                 setPreferredTextLanguages(*listOf(s[P.subLang], s[P.subLang2]).filter { it.isNotEmpty() }.toTypedArray())
                 setTrackTypeDisabled(C_TEXT, !s[P.subsOn]); setIgnoredTextSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
@@ -71,7 +72,7 @@ object Players {
         // A channel arrives no faster than it plays, so a long wait at the start gains nothing.
         val start = (s.int(P.startBuffer) * 1000).let { if (live) it.coerceAtMost(2_000) else it }
         // The player's own buffer lives in app memory, so size it to what this TV allows.
-        val memory = (Runtime.getRuntime().maxMemory() / 4).coerceIn(24L shl 20, 160L shl 20).toInt()
+        val memory = (Runtime.getRuntime().maxMemory() / 4).coerceIn(24L shl 20, 160L shl 20).toInt() / if (half) 2 else 1
         val load = DefaultLoadControl.Builder().setBufferDurationsMs(maxOf(30_000, start), 120_000, start, maxOf(3_000, start / 2)).setTargetBufferBytes(memory).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(10_000, true).build()
         // Reads can block for a while when a torrent is short of peers.
         val http = OkHttpDataSource.Factory(app.net.client.newBuilder().cache(null).readTimeout(120, TimeUnit.SECONDS).build()).setDefaultRequestProperties(headers)
@@ -83,11 +84,15 @@ object Players {
     }
     private const val C_TEXT = androidx.media3.common.C.TRACK_TYPE_TEXT
 
+    private var own: Typeface? = null
+    private fun letters(c: Context) = own ?: (runCatching { androidx.core.content.res.ResourcesCompat.getFont(c, R.font.alexandria_medium) }.getOrNull() ?: Typeface.SANS_SERIF).also { own = it }
+
+
     fun style(v: SubtitleView, s: Settings) {
         val color = when (s[P.subColor]) { "yellow" -> 0xFFFFE94A.toInt(); "grey" -> 0xFFC8C8C8.toInt(); else -> 0xFFFFFFFF.toInt() }
         val back = s[P.subBack]
         v.setApplyEmbeddedStyles(false); v.setApplyEmbeddedFontSizes(false)
-        v.setStyle(CaptionStyleCompat(color, if (back == "box") 0xB0000000.toInt() else 0, 0, when (back) { "outline" -> CaptionStyleCompat.EDGE_TYPE_OUTLINE; "shadow" -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW; else -> CaptionStyleCompat.EDGE_TYPE_NONE }, 0xFF000000.toInt(), Typeface.SANS_SERIF))
+        v.setStyle(CaptionStyleCompat(color, if (back == "box") 0xB0000000.toInt() else 0, 0, when (back) { "outline" -> CaptionStyleCompat.EDGE_TYPE_OUTLINE; "shadow" -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW; else -> CaptionStyleCompat.EDGE_TYPE_NONE }, 0xFF000000.toInt(), if (s[P.subFont] == "app") letters(v.context) else Typeface.SANS_SERIF))
         v.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * s.int(P.subSize) / 100f)
         v.setBottomPaddingFraction(s.int(P.subRaise) / 100f)
     }

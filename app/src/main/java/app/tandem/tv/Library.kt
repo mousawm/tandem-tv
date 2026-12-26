@@ -11,6 +11,26 @@ import java.security.MessageDigest
 data class Progress(val pos: Long = 0, val dur: Long = 0, val watched: Boolean = false, val at: Long = 0) {
     val part get() = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
     val started get() = !watched && pos > 0 && part > 0.01f
+    /** Where to go on from, or null when only a share is known and not the running time. That gives whole minutes, as it's not exact. */
+    fun from(minutes: Int): Long? = if (!rough) pos else if (dur > SHARE) pos / 60_000 * 60_000 else if (minutes > 0) (part * minutes).toLong() * 60_000 else null
+    /** The length is what a catalogue says, not what a file measured. The share of it is then the better guide to the place. */
+    val rough get() = dur == SHARE || dur % 60_000 == SAID
+    /** How much is still to come, such as "38 min", or null when it isn't known. */
+    val left get() = if (dur > SHARE) span(((dur - pos) / 1000).coerceAtLeast(60)) else null
+
+    companion object {
+        /** The length of something Trakt gave a place in: it only knows how much was watched, in percent, until it plays here. */
+        const val SHARE = 100_000L
+        /** A running time from a catalogue is kept as whole minutes and this much, so it isn't taken for a file that is just as long. */
+        private const val SAID = 1L
+        /** What Trakt's place does to the one here, or null when that stays. Trakt hears of a stop a moment after it's saved here, and the exact time must survive that. */
+        fun told(old: Progress?, percent: Double, at: Long, minutes: Int = 0): Progress? {
+            if (old != null && (old.at > at || old.at == at && (old.dur != SHARE || minutes < 2))) return null
+            val length = old?.dur?.takeIf { it > SHARE } ?: if (minutes > 1) minutes * 60_000L + SAID else return Progress((percent * 1000).toLong(), SHARE, false, at)
+            val pos = (percent / 100 * length).toLong()
+            return if (old != null && old.started && old.dur > SHARE && kotlin.math.abs(pos - old.pos) < 60_000) null else Progress(pos, length, false, at)
+        }
+    }
 }
 
 /** Everything a profile knows about one title. */
@@ -73,8 +93,19 @@ class Library(private val file: File, private val scope: CoroutineScope) {
 
     operator fun get(t: Title): Entry = entries[t.key] ?: Entry(t)
 
+    /** Takes over what other TVs know. `mine` is what `now` was compared as. What changed here in the meantime stays changed. */
+    fun take(now: Map<String, Entry>, mine: Map<String, Entry>, all: Map<String, Entry>): Boolean {
+        val keys = (mine.keys + all.keys).filter { mine[it] != all[it] }; if (keys.isEmpty()) return false
+        for (k in keys) { val e = if (entries[k] == now[k]) all[k] else InStep.merge(now[k], entries[k], all[k]); if (e == null) entries.remove(k) else entries[k] = e }
+        save(); return true
+    }
+    /** Waits until everything is on disk. */
+    suspend fun settled() { while (true) { val s = saving ?: return; s.join(); if (s === saving) return } }
+    /** Told about every change. */
+    var onChange: () -> Unit = {}
+
     fun save() {
-        saving?.cancel()
+        onChange(); saving?.cancel()
         val snapshot = entries.values.toList()
         saving = scope.launch(Dispatchers.IO) { delay(400); writeSafely(file, JSONArray(snapshot.map { it.json() }).toString()) }
     }

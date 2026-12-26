@@ -48,15 +48,24 @@ class Cloud(private val settings: Settings, private val net: Net, private val pr
     val last get() = settings.raw("cloud.at")?.toLongOrNull() ?: 0
     val file get() = "tandem-" + profile.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "-").trim('-').ifEmpty { "backup" } + ".backup"
 
-    private suspend fun ask(method: String, body: ByteArray? = null): Pair<Int, ByteArray> = withContext(Dispatchers.IO) {
+    /** The library that several TVs keep in step. */
+    val shared get() = file.removeSuffix(".backup") + ".sync"
+    class Got(val code: Int, val data: ByteArray, /** Changes whenever the file does. */ val tag: String)
+    /** Reads a file, unless it's still the one with this mark. */
+    suspend fun fetch(name: String, tag: String) = call("GET", name, null) { if (tag.isNotEmpty()) header("If-None-Match", tag) }
+    /** Writes a file, but only over the one with this mark. An empty mark stands for no file at all, and none for any. */
+    suspend fun send(name: String, data: ByteArray, over: String?) = call("PUT", name, data) { if (over == "") header("If-None-Match", "*") else if (over != null) header("If-Match", over) }
+
+    private suspend fun ask(method: String, body: ByteArray? = null) = call(method, file, body) { }.let { it.code to it.data }
+    private suspend fun call(method: String, name: String, body: ByteArray?, more: Request.Builder.() -> Unit): Got = withContext(Dispatchers.IO) {
         val folder = settings[P.cloudUrl].let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }.trimEnd('/')
-        val b = try { Request.Builder().url("$folder/${java.net.URLEncoder.encode(file, "UTF-8")}") } catch (e: IllegalArgumentException) { throw IOException("The WebDAV address isn't a web address.") }
+        val b = try { Request.Builder().url("$folder/${java.net.URLEncoder.encode(name, "UTF-8")}") } catch (e: IllegalArgumentException) { throw IOException("The WebDAV address isn't a web address.") }
         if (settings[P.cloudUser].isNotEmpty()) b.header("Authorization", Credentials.basic(settings[P.cloudUser], settings[P.cloudPass], Charsets.UTF_8))
-        b.cacheControl(okhttp3.CacheControl.FORCE_NETWORK.takeIf { method == "GET" } ?: okhttp3.CacheControl.Builder().build())
-        try { net.client.newCall(b.method(method, body?.toRequestBody("application/octet-stream".toMediaType())).build()).execute().use { it.code to it.body.bytes() } }
+        b.cacheControl(okhttp3.CacheControl.Builder().apply { if (method == "GET") noCache().noStore() }.build()); b.more()
+        try { net.client.newCall(b.method(method, body?.toRequestBody("application/octet-stream".toMediaType())).build()).execute().use { Got(it.code, it.body.bytes(), it.header("ETag").orEmpty()) } }
         catch (e: IOException) { throw IOException("Couldn't reach your storage. Check the address and this TV's connection.") }
     }
-    private fun explain(code: Int) = when (code) { 401, 403 -> "Your storage didn't accept the user name or password."; 404, 409 -> "That folder doesn't exist on your storage."; 507 -> "Your storage is full."; else -> "Your storage answered $code." }
+    fun explain(code: Int) = when (code) { 401, 403 -> "Your storage didn't accept the user name or password."; 404, 409 -> "That folder doesn't exist on your storage."; 507 -> "Your storage is full."; else -> "Your storage answered $code." }
 
     suspend fun save(backup: JSONObject) {
         val data = withContext(Dispatchers.Default) { Sealed.close(backup.toString(), settings[P.cloudKey]) }

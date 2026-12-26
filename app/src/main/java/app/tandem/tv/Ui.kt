@@ -127,7 +127,7 @@ object Focus {
 /** Tandem's own letters, Latin and Arabic alike. Android's stand in for whatever they don't have. */
 val lettering = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.alexandria_regular), androidx.compose.ui.text.font.Font(R.font.alexandria_medium, FontWeight.Medium), androidx.compose.ui.text.font.Font(R.font.alexandria_semibold, FontWeight.SemiBold), androidx.compose.ui.text.font.Font(R.font.alexandria_bold, FontWeight.Bold))
 /** Times count up and down in place, so their figures must all be equally wide. */
-private val ticking = Regex("\\d:\\d\\d")
+private val ticking = Regex("(?<![\\d.])\\d{1,2}:\\d\\d(?!\\d)")
 
 @Composable fun T(text: String, modifier: Modifier = Modifier, size: Int = 16, weight: FontWeight = FontWeight.Normal, color: Color = C.linen, lines: Int = Int.MAX_VALUE, center: Boolean = false) =
     BasicText(tr(text), if (size >= 18 && weight >= FontWeight.SemiBold) modifier.semantics { heading() } else modifier, TextStyle(color = color, fontFamily = lettering, fontFeatureSettings = if (ticking.containsMatchIn(text)) "tnum" else null, fontSize = size.sp, fontWeight = weight, lineHeight = (size * 1.35f).sp, letterSpacing = if (size >= 24) (-0.3).sp else 0.sp,
@@ -275,13 +275,13 @@ val LocalSpread = compositionLocalOf<Spread?> { null }
     var chosen by remember { mutableStateOf(false) }
     // Not "if it's still chosen" when closing: by then it no longer is, and every poster passed would stay open and push the rest away.
     if (opens && chosen) DisposableEffect(spread, at) { spread!!.chose(at, true); onDispose { spread.chose(at, false) } }
-    val showing by remember(spread, at) { derivedStateOf { (spread?.of(at) ?: 0f) > .01f } }; val p = entry?.videos?.get(entry.lastVideo); val under = !wide && (settings[P.titles] || spread == null && caption.isNotEmpty() && !Form.phone)
+    val showing by remember(spread, at) { derivedStateOf { (spread?.of(at) ?: 0f) > .01f } }; val p = entry?.videos?.get(entry.lastVideo); val under = !wide && (settings[P.titles] || /* Home says it beside its big picture. */ at < 0 && caption.isNotEmpty() && !Form.phone)
     val aside = if (spread != null) Modifier.graphicsLayer { translationX = spread.aside(at) * if (flip) -1 else 1 } else Modifier
     Column(modifier.width(width)) {
         Press(key, onClick, Modifier.size(width, height).then(if (opens) Modifier.onFocusChanged { chosen = it.hasFocus } else Modifier), drawn = aside.then(if (!opens) Modifier else Modifier.layout { m, _ -> val w = width.roundToPx(); val h = height.roundToPx(); val more = tall.toPx() * 16 / 9 - w; if (spread!!.extra != more) spread.extra = more
             val x = m.measure(Constraints.fixed(w + (more * spread.of(at)).toInt(), h)); layout(w, h) { x.placeRelative(0, 0) } }),
-            onLong = onLong, first = first, round = 7.dp, grow = if (opens) 1f else 1.05f, back = C.fold, ring = true, label = listOf(t.name.raw, caption, p?.let { if (it.watched && entry.next == null && entry.title.type != "series") tr("Watched") else "" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(", "), onFocus = onFocus) {
-            T(t.name.raw, Modifier.align(Alignment.Center).padding(8.dp), 14, color = C.dust, lines = 4, center = true)
+            onLong = onLong, first = first, round = 7.dp, grow = if (opens) 1f else 1 + minOf(.05f, /* A wide one grows as much as an upright one, or the highlight would run off the start of its row. */ 6.4f / width.value), back = C.fold, ring = true, label = listOf(t.name.raw, caption, p?.let { if (it.watched && entry.next == null && entry.title.type != "series") tr("Watched") else "" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(", "), onFocus = onFocus) {
+            if (!wide) T(t.name.raw, Modifier.align(Alignment.Center).padding(8.dp), 14, color = C.dust, lines = 4, center = true)
             val art = if (wide) t.background.ifEmpty { t.poster } else t.poster.ifEmpty { t.background }
             if (art.isNotEmpty()) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (opens && (chosen || showing)) AsyncImage(t.background, null, Modifier.fillMaxSize().graphicsLayer { alpha = spread!!.of(at) }, contentScale = ContentScale.Crop)
@@ -295,7 +295,7 @@ val LocalSpread = compositionLocalOf<Spread?> { null }
         }
         if (Form.phone && p?.started == true) Played(p.part, Modifier.padding(top = 6.dp))
         if (Form.phone && !under && !wide && caption.isNotEmpty()) T(caption, Modifier.padding(top = 6.dp), 12, color = C.dust, lines = 1)
-        if (under) Column(aside) { Spacer(Modifier.height(9.dp)); T(t.name.raw, size = 14, lines = 1); if (spread == null && caption.isNotEmpty()) T(caption, size = 13, color = C.dust, lines = 1) }
+        if (under) Column(aside) { Spacer(Modifier.height(9.dp)); T(t.name.raw, size = 14, lines = 1); if (at < 0 && caption.isNotEmpty()) T(caption, size = 13, color = C.dust, lines = 1) }
     }
 }
 

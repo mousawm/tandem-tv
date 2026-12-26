@@ -39,7 +39,8 @@ object P {
     val posterSearch = Choice("posterSearch", "Poster size in Search", "", "", sameSize + sizes)
     val posterLibrary = Choice("posterLibrary", "Poster size in Library", "", "", sameSize + sizes)
     val backdrops = Toggle("backdrops", "Wide pictures in rows", "Show backdrops instead of posters.", false)
-    val titles = Toggle("titles", "Titles under pictures", "Show the name below each poster.", false)
+    val openPoster = Toggle("openPoster", "Open the selected poster", "It widens into a picture with details. When off, it stays a poster with the highlight around it. Wide pictures don't need this.", true)
+    val titles = Toggle("titles", "Titles under pictures", "Show the name below each poster. Wide pictures already have it on them.", false)
     val continueOpens = Choice("continueOpens", "Continue watching opens", "What happens when you pick something you've started.", "details", listOf("details" to "Its details", "sources" to "Its sources"))
     val hideCaughtUp = Toggle("hideCaughtUp", "Hide shows you're caught up on", "They return when a new episode airs.", true)
     val episodeDelay = Choice("episodeDelay", "Hold back new episodes", "Waits this long after an episode airs before it shows in Continue watching, so sources have time to appear.", "0", nums(" hours", 0, 1, 2, 4, 6, 12, 24, zero = "Don't wait").map { (k, n) -> k to if (k == "1") "1 hour" else n })
@@ -72,7 +73,7 @@ object P {
     val autoWait = Choice("autoWait", "Longest wait", "Autoplay then uses the best found so far.", "8", nums(" seconds", 3, 5, 8, 12, 20, 30))
     val autoRetry = Toggle("autoRetry", "Try the next source if one fails", "Moves down the list by itself.", true)
     val addonTimeout = Choice("addonTimeout", "Add-on time limit", "How long to wait for a slow add-on.", "20", nums(" seconds", 10, 20, 30, 45, 60))
-    val prefetchNext = Toggle("prefetchNext", "Find the next episode early", "Looks for its sources near the end of the current one.", true)
+    val prefetchNext = Toggle("prefetchNext", "Get the next episode ready", "Near the end of the current one, finds its source and starts loading it, so it begins right away.", true)
 
     // Torrents
     val buffer = Choice("buffer", "Buffer size", "The rolling window kept while you watch. Watched parts are deleted.", "1024",
@@ -129,6 +130,7 @@ object P {
     val subSize = Choice("subSize", "Text size", "", "100", nums("%", 60, 80, 100, 120, 150, 200))
     val subColor = Choice("subColor", "Text colour", "", "white", listOf("white" to "White", "yellow" to "Yellow", "grey" to "Grey"))
     val subBack = Choice("subBack", "Text background", "", "outline", listOf("outline" to "Outline", "shadow" to "Shadow", "box" to "Dark box"))
+    val subFont = Choice("subFont", "Font", "For ExoPlayer. VLC always uses the TV's own.", "tv", listOf("tv" to "The TV's own", "app" to "Alexandria, as in the menus"))
     val subRaise = Choice("subRaise", "Height from the bottom", "", "8", nums("%", 2, 5, 8, 12, 18, 25))
 
     // Trakt
@@ -158,6 +160,7 @@ object P {
     val cloudPass = Words("cloudPass", "Password", "Many services give you a separate app password for this.", "Password", secret = true)
     val cloudKey = Words("cloudKey", "Backup password", "Locks the backup so only you can read it. You need it to restore, and nobody can recover it for you.", "Backup password", secret = true)
     val cloudAuto = Toggle("cloudAuto", "Back up every day", "When the app opens.", false)
+    val cloudStep = Toggle("cloudStep", "Keep several TVs in step", "What you've watched, where you stopped, your watchlist, collections and ratings stay the same on every TV with this on. They need the same storage, backup password and profile name.", false)
     val updateFrom = Words("updateFrom", "Where to look for updates", "Leave it empty for Tandem's own page. Otherwise a GitHub project such as name/project, or the address of an update file.", "name/project or https://…", none = "Tandem on GitHub")
     val updateAuto = Toggle("updateAuto", "Check when the app opens", "Tells you when there's a newer version. Nothing installs without asking.", true)
 
@@ -167,18 +170,18 @@ object P {
     val voiceStart = Toggle("voiceStart", "Listen when Search opens", "Starts voice search straight away.", false)
 
     val groups = listOf(
-        PrefGroup("Home and appearance", listOf(language, layout, theme, accent, posterSize, posterDiscover, posterSearch, posterLibrary, backdrops, titles, continueOpens, hideCaughtUp, episodeDelay, tellEpisodes, tvHome, voiceStart, voiceLang)),
+        PrefGroup("Home and appearance", listOf(language, layout, theme, accent, posterSize, posterDiscover, posterSearch, posterLibrary, backdrops, openPoster, titles, continueOpens, hideCaughtUp, episodeDelay, tellEpisodes, tvHome, voiceStart, voiceLang)),
         PrefGroup("Sources", listOf(playedFirst, sort1, sortDir1, sort2, sortDir2, sort3, sortDir3, sort4, sortDir4, allowed, hideTags, minSize, maxSize, minBitrate, maxBitrate, minSeeders, hideUnknown, exclude, showFiltered, badges, addonTimeout)),
         PrefGroup("Autoplay", listOf(autoPlay, autoMin, autoWait, autoRetry, slow, nextAuto, nextRandom, nextCard, prefetchNext)),
         PrefGroup("Torrents and buffer", listOf(buffer, bufferIn, conns, share, upLimit, downLimit, vpnOnly, encrypt, p2pAsk)),
         PrefGroup("Playback", listOf(player, livePlayer, trailers, kodiBack, vlcBackup, resume, startBuffer, seekStep, seekBack, cornerBack, pip, previews, skipIntro, watchedAt, fit, audioLang, softAudio, frameRate, tunnel, dvFallback)),
         PrefGroup("VLC player", listOf(vlcEq, vlcBoost, vlcDeint, vlcDecode, vlcPass)),
-        PrefGroup("Subtitles", listOf(subsOn, subLang, subLang2, subTwo, keepPicks, subFix, subSize, subColor, subBack, subRaise)),
+        PrefGroup("Subtitles", listOf(subsOn, subLang, subLang2, subTwo, keepPicks, subFix, subSize, subFont, subColor, subBack, subRaise)),
     )
     val trakt = listOf(traktScrobble, traktWatchlist, traktHistory, traktProgress, traktRatings, traktOnStart)
     val simkl = listOf(simklScrobble, simklWatchlist, simklHistory, simklRatings)
     val mal = listOf(malProgress, malPlan)
-    val cloud = listOf(cloudUrl, cloudUser, cloudPass, cloudKey, cloudAuto)
+    val cloud = listOf(cloudUrl, cloudUser, cloudPass, cloudKey, cloudAuto, cloudStep)
     val all: List<Pref> = groups.flatMap { it.prefs } + trakt + simkl + mal + cloud + listOf(traktId, traktSecret, simklId, malId, malSecret, updateFrom, updateAuto, doh)
     /** Never written to a backup. */
     val private = setOf(traktSecret.key, malSecret.key, cloudPass.key, cloudKey.key)

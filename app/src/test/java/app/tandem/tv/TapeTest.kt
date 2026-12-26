@@ -1,5 +1,6 @@
 package app.tandem.tv
 
+import org.json.JSONObject
 import fi.iki.elonen.NanoHTTPD
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -108,5 +109,14 @@ class TapeTest {
     }
     @Test fun `shared storage is the same one with a new password, and another with a new address`() {
         val s = Share("smb://nas/Video", "me", "a"); assertEquals(s.id, s.copy(pass = "b").id); assertNotEquals(s.id, s.copy(address = "smb://nas/TV").id); assertEquals(s, Share.of(s.json()))
+    }
+
+    @Test fun oldEpisodesMakeWay() {
+        val r = Rule("r", ch, "Kitchen", most = 2); fun p(id: String, start: Long, state: String = "done", rule: String = "r", hold: Boolean = false) = Plan(id, ch, "Kitchen", "", start, start + 10, true, state, rule = rule, hold = hold)
+        val l = listOf(p("a", 100), p("d", 400), p("b", 200), p("c", 300), p("next", 500, ""), p("now", 450, "now"), p("other", 1, rule = "x"), p("bad", 50, "bad"))
+        assertEquals(listOf("b", "a"), r.old(l, 2).map { it.id }); assertEquals(emptyList<Plan>(), r.old(l, 0)); assertEquals(emptyList<Plan>(), r.old(l, 9))
+        // One that's held stays, and doesn't take the place of another.
+        assertEquals(listOf("a"), r.old(l.map { if (it.id == "c") it.copy(hold = true) else it }, 2).map { it.id })
+        assertEquals(2, Rule.of(r.json()).most); assertTrue(Plan.of(p("h", 1, hold = true).json()).hold); assertEquals(-1, Rule.of(JSONObject().put("id", "o").put("channel", ch.json()).put("name", "Old")).most)
     }
 }

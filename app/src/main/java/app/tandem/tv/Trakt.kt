@@ -148,13 +148,13 @@ class Trakt(private val settings: Settings, private val net: Net, private val li
             // What was changed here goes first, or it would be undone by what Trakt still has.
             if (!box.flush()) throw box.trouble ?: IOException("Trakt can't be reached.")
             val now = try { JSONObject(call("GET", "/sync/last_activities")).str("all") } catch (e: Http) { if (e.code != 404) throw e; "" } catch (e: org.json.JSONException) { "" }
-            if (!all && now.isNotEmpty() && now == settings.raw("trakt.activity")) { settings.put("trakt.synced", System.currentTimeMillis().toString()); status = "Synced just now"; return@withLock true }
+            if (!all && now.isNotEmpty() && now == settings.raw("trakt.heard")) { settings.put("trakt.synced", System.currentTimeMillis().toString()); status = "Synced just now"; return@withLock true }
             moved = true
             if (settings[P.traktWatchlist]) pullWatchlist()
             if (settings[P.traktHistory]) pullHistory()
             if (settings[P.traktProgress]) pullProgress()
             if (settings[P.traktRatings]) pullRatings()
-            settings.put("trakt.activity", now)
+            settings.put("trakt.heard", now)
             runCatching { pullLists() }.onFailure { if (it is CancellationException) throw it; Log.add("Trakt", "Lists: ${it.message}") }
             settings.put("trakt.synced", System.currentTimeMillis().toString())
             status = "Synced just now"; true
@@ -213,18 +213,16 @@ class Trakt(private val settings: Settings, private val net: Net, private val li
     }
 
     private suspend fun pullProgress() {
-        for (o in all("/sync/playback")) {
+        for (o in all("/sync/playback?extended=full")) {
             val movie = o.optJSONObject("movie")
             val t = title(movie ?: o.optJSONObject("show") ?: continue, if (movie != null) "movie" else "series") ?: continue
             val ep = o.optJSONObject("episode")
             val video = if (ep == null) t.id else "${t.id}:${ep.optInt("season")}:${ep.optInt("number")}"
             val at = parseTime(o.str("paused_at"))
-            val old = library[t].videos[video]
-            if (old != null && old.at >= at) continue
-            // Trakt only knows the percentage, so the length is filled in once it plays here.
             val pct = o.optDouble("progress")
             if (pct < 1 || pct >= settings.int(P.watchedAt)) continue
-            library.change(t) { it.copy(videos = it.videos + (video to Progress((pct * 1000).toLong(), 100_000, false, at)), at = maxOf(it.at, at), lastVideo = if (at >= it.at) video else it.lastVideo,
+            val place = Progress.told(library[t].videos[video], pct, at, (ep ?: movie)?.optInt("runtime") ?: 0) ?: continue
+            library.change(t) { it.copy(videos = it.videos + (video to place), at = maxOf(it.at, at), lastVideo = if (at >= it.at) video else it.lastVideo,
                 lastLabel = ep?.let { e -> "S%02dE%02d  %s".format(e.optInt("season"), e.optInt("number"), e.str("title")) } ?: it.lastLabel) }
         }
     }

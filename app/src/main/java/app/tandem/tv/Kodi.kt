@@ -261,7 +261,7 @@ suspend fun playInKodi(app: App, context: Context, r: PlayRequest, o: Opened, at
             var cur = r; var file = o; var first = true
             while (true) {
                 var ahead: Deferred<PlayRequest?>? = null
-                suspend fun seek(q: PlayRequest) = try { nextOf(app, q) } catch (e: IOException) { null }
+                val during = file.hash; suspend fun seek(q: PlayRequest) = try { nextOf(app, q)?.let { ready(app, it, during) } } catch (e: IOException) { null }
                 val playing = cur
                 val end = follow(app, playing, file, far, now.url, if (told || !first) 0 else at) { if (ahead == null && s[P.nextAuto] && !app.sleepAfter) ahead = async { seek(playing) } }
                 first = false; if (end == End.LOST) { ahead?.cancel(); break }
@@ -274,7 +274,7 @@ suspend fun playInKodi(app: App, context: Context, r: PlayRequest, o: Opened, at
                 cur = r2; file = o2; now = place(r2, o2)
                 try { far.feed = now.feed; far.load(now.url, r2.title.name, "", "", "", 0) } catch (e: IOException) { Log.add("Kodi", "${e.message}"); comeBack(app, context, far); break }
             }
-        } finally { withContext(NonCancellable) { withTimeoutOrNull(3000) { runCatching { if (far.has(now.url)) far.stop() } }; far.close() } }
+        } finally { withContext(NonCancellable) { withTimeoutOrNull(3000) { runCatching { if (far.has(now.url)) far.stop() } }; far.close(); app.engine.cool() } }
     }
 }
 

@@ -61,10 +61,22 @@ func testClient(t *testing.T, host string, s storage.ClientImpl) *torrent.Client
 
 // testStream serves an 8 MB film from a torrent with one seeder per address; true means it sends damaged data.
 func testStream(t *testing.T, seeders map[string]bool) (data []byte, e *engine, tor *torrent.Torrent, url string) {
-	data = make([]byte, 8*mb)
+	return testTorrent(t, seeders, metainfo.Info{Name: "film.mp4", PieceLength: 256 << 10, Length: 8 * mb})
+}
+
+func testTorrent(t *testing.T, seeders map[string]bool, info metainfo.Info) (data []byte, e *engine, tor *torrent.Torrent, url string) {
+	data = make([]byte, info.TotalLength())
 	rand.Read(data)
-	info := metainfo.Info{Name: "film.mp4", PieceLength: 256 << 10, Length: int64(len(data))}
-	if err := info.GeneratePieces(func(metainfo.FileInfo) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }); err != nil {
+	if err := info.GeneratePieces(func(f metainfo.FileInfo) (io.ReadCloser, error) { 
+		var at int64
+		for _, g := range info.UpvertedFiles() {
+			if strings.Join(g.Path, "/") == strings.Join(f.Path, "/") {
+				break
+			}
+			at += g.Length
+		}
+		return io.NopCloser(bytes.NewReader(data[at : at+f.Length])), nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := bencode.Marshal(info)

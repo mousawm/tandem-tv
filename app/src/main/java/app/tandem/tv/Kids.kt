@@ -157,18 +157,18 @@ val faces = listOf("🦊", "🐼", "🦁", "🐸", "🐯", "🐰", "🐨", "🐵
         item { Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Avatar(p, 52.dp); Column(Modifier.weight(1f)) {
             T(p.name.raw, size = 24, weight = FontWeight.Bold); val left = remember(k, round) { time.left(k) }; val used = remember(round) { time.used() }
             T(if (left == null) "Watched ${span(used)} today" else "Watched ${span(used)} today, ${span(left.seconds)} left", size = 14, color = C.dust) } } }
-        if (app.profiles.list.none { !it.limited && it.locked }) item { T("Lock your own profile too. Otherwise ${p.name.raw} can simply open it.", Modifier.padding(bottom = 8.dp).background(C.raised, RoundedCornerShape(6.dp)).padding(14.dp, 10.dp), 14) }
+        item { if (app.profiles.list.none { !it.limited && it.locked }) { T("Lock your own profile too. Otherwise ${p.name.raw} can simply open it.", Modifier.padding(bottom = 8.dp).background(C.raised, RoundedCornerShape(6.dp)).padding(14.dp, 10.dp), 14) } }
         item { Line("kage", "Age", "What's rated for older viewers stays hidden.", ageName(p), first = true) { act = "age" } }
-        if (k.asks.isNotEmpty()) item { Line("kasks", "Wishes", "Titles ${p.name.raw} has asked for.", "${k.asks.size}") { act = "asks" } }
+        item { if (k.asks.isNotEmpty()) { Line("kasks", "Wishes", "Titles ${p.name.raw} has asked for.", "${k.asks.size}") { act = "asks" } } }
 
         item { Heading("What they can watch", Modifier.padding(top = 18.dp, bottom = 6.dp)) }
-        if (p.age > Rules.CHOSEN) item { Line("kunr", "Titles without a rating", "Many older films and cartoons were never rated.", if (k.unrated == "family") "Only family titles" else "Hidden") { act = "unrated" } }
+        item { if (p.age > Rules.CHOSEN) { Line("kunr", "Titles without a rating", "Many older films and cartoons were never rated.", if (k.unrated == "family") "Only family titles" else "Hidden") { act = "unrated" } } }
         item { Line("kbey", "Titles they can't watch", "", if (k.beyond == "ask") "Can be asked for" else "Hidden") { act = "beyond" } }
-        if (p.age > Rules.CHOSEN) item { Line("kgen", "Kinds to leave out", "Whatever their rating.", if (k.noGenres.isEmpty()) "None" else k.noGenres.joinToString { tr(genreName(it)).raw }) { act = "genres" } }
+        item { if (p.age > Rules.CHOSEN) { Line("kgen", "Kinds to leave out", "Whatever their rating.", if (k.noGenres.isEmpty()) "None" else k.noGenres.joinToString { tr(genreName(it)).raw }) { act = "genres" } } }
         item { Line("kall", "Allowed by you", "To add one, hold OK on it in your own profile.", some(k.allow, "None")) { if (k.allow.isNotEmpty()) act = "allow" } }
         item { Line("kblk", "Blocked by you", "Hidden even when the rating fits.", some(k.block, "None")) { if (k.block.isNotEmpty()) act = "block" } }
         item { Line("kliv", "Live TV", if (k.live == "picked") "To add a channel, hold OK on it in your own profile." else "", when (k.live) { "all" -> "All channels"; "picked" -> if (k.channels.isEmpty()) "Channels you choose" else "${k.channels.size} channels"; else -> "Off" }) { act = "live" } }
-        if (k.live == "picked" && k.channels.isNotEmpty()) item { Line("kcha", "Channels you chose", "", "${k.channels.size}") { act = "channels" } }
+        item { if (k.live == "picked" && k.channels.isNotEmpty()) { Line("kcha", "Channels you chose", "", "${k.channels.size}") { act = "channels" } } }
 
         item { Heading("When they can watch", Modifier.padding(top = 18.dp, bottom = 6.dp)) }
         item { Line("kmin", "Time a day", "Counts while something plays. Tandem warns five minutes before the end.", if (k.minutes == 0) "No limit" else span(k.minutes * 60L)) { act = "minutes" } }
@@ -177,7 +177,7 @@ val faces = listOf("🦊", "🐼", "🦁", "🐸", "🐯", "🐰", "🐨", "🐵
         item { Line("kbed", "Bedtime", "", if (k.bed < 0) "Any time" else at(k.bed).raw) { act = "bed" } }
         item { Line("kber", "Bedtime before a free day", "", when (k.restBed) { Kid.SAME -> "The same"; Kid.ANY -> "Any time"; else -> at(k.restBed).raw }) { act = "restBed" } }
         item { Line("kday", "Free days", "", days(k.restDays)) { act = "days" } }
-        if (k.timed) item { Line("kmor", "Give more time now", if (time.until > System.currentTimeMillis()) "Free until ${hour(time.until)}." else "") { act = "more" } }
+        item { if (k.timed) { Line("kmor", "Give more time now", if (time.until > System.currentTimeMillis()) "Free until ${hour(time.until)}." else "") { act = "more" } } }
 
         item { Heading("What's there", Modifier.padding(top = 18.dp, bottom = 6.dp)) }
         item { Line("ksea", "Search", "", onOff(k.search)) { put(k.copy(search = !k.search)) } }
@@ -190,7 +190,7 @@ val faces = listOf("🦊", "🐼", "🦁", "🐸", "🐯", "🐰", "🐨", "🐵
 
         item { Heading("What they watched", Modifier.padding(top = 18.dp, bottom = 6.dp)) }
         val days = time.days()
-        if (days.isEmpty()) item { T("Nothing in the last two weeks.", Modifier.padding(8.dp), 14, color = C.dust) }
+        item { if (days.isEmpty()) { T("Nothing in the last two weeks.", Modifier.padding(8.dp), 14, color = C.dust) } }
         items(days, key = { "w${it.first}" }) { (d, l) -> val when_ = LocalDate.parse(d).let { x -> day(x.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()).replaceFirstChar { it.uppercase(Lang.locale) }.raw }
             Line("w$d", when_, l.take(4).joinToString("   ") { "${it.name} (${tr(span(it.seconds))})".raw }, span(l.sumOf { it.seconds })) { act = "day $d" } }
     }

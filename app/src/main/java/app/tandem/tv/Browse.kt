@@ -97,28 +97,31 @@ private val tabs = listOf("home" to "Home", "live" to "Live TV", "discover" to "
         val shade = androidx.compose.animation.core.animateFloatAsState(if (railOpen) 1f else 0f, if (railOpen) Motion.of(340) else androidx.compose.animation.core.tween(170), label = "menu"); val showing by remember { derivedStateOf { shade.value > .01f } }
         val deep = LocalStage.current.tone ?: C.curtain
         Box(Modifier.graphicsLayer { alpha = shade.value }.fillMaxHeight().width(460.dp).background(fade(0f to deep, .5f to deep.copy(alpha = .97f), 1f to deep.copy(alpha = 0f))))
-        Column(Modifier.fillMaxHeight().width(if (railOpen) 226.dp else if (Form.tv) 46.dp else 68.dp).then(if (Form.tv) Modifier.graphicsLayer { alpha = shade.value } else Modifier).padding(start = if (railOpen && Form.tv) 24.dp else 10.dp, end = if (Form.tv) 4.dp else 10.dp, top = 24.dp, bottom = 24.dp).focusProperties { onEnter = { runCatching { open.requestFocus() } } }.focusGroup().onPreviewKeyEvent { e -> (e.key == toward).also { if (it && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) goBack() } }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxHeight().width(if (railOpen) menuWide else if (Form.tv) 46.dp else 68.dp).then(if (Form.tv) Modifier.graphicsLayer { alpha = shade.value } else Modifier).padding(start = if (railOpen && Form.tv) 24.dp else 10.dp, end = if (Form.tv) 4.dp else 10.dp, top = 24.dp, bottom = 24.dp).focusProperties { onEnter = { runCatching { open.requestFocus() } } }.focusGroup().onPreviewKeyEvent { e -> (e.key == toward).also { if (it && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) goBack() } }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             CompositionLocalProvider(LocalFocus provides remember { FocusMemory().apply { claimed = true } }) {
-                @Composable fun entry(key: String, label: String, on: Boolean, act: () -> Unit, icon: @Composable (androidx.compose.ui.graphics.Color) -> Unit) =
-                    Box { val tall = if (nav.corner == null) 44.dp else 38.dp; var lit by remember { mutableStateOf(false) }
-                    Press(key, act, Modifier.fillMaxWidth().height(tall).then(if (on) Modifier.focusRequester(open) else Modifier).onFocused { hold(key, it) }, round = 22.dp, backFocused = if (stray) androidx.compose.ui.graphics.Color.Transparent else C.linen, label = label, on = on) { f ->
+                @Composable fun entry(key: String, label: String, on: Boolean, below: String = "", act: () -> Unit, icon: @Composable (androidx.compose.ui.graphics.Color) -> Unit) =
+                    Box { val tall = if (nav.corner == null || below.isNotEmpty()) 44.dp else 38.dp; var lit by remember { mutableStateOf(false) }
+                    Press(key, act, Modifier.fillMaxWidth().height(tall).then(if (on) Modifier.focusRequester(open) else Modifier).onFocused { hold(key, it) }, round = 22.dp, backFocused = if (stray) androidx.compose.ui.graphics.Color.Transparent else C.linen, label = listOf(label, tr(below)).filter { it.isNotEmpty() }.joinToString(", "), on = on) { f ->
                         val c = if (f && !stray) C.ink else if (on) LocalAccent.current else C.dust
                         SideEffect { lit = f && !stray }
                         Row(Modifier.fillMaxHeight().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) { icon(c) }
                     }
                     // The words lie beside the menu, so they can fade out after it has closed without being in the way of the highlight.
-                    if (railOpen || showing) Box(Modifier.height(tall).wrapContentWidth(Alignment.Start, true).graphicsLayer { alpha = (shade.value * 2 - 1).coerceAtLeast(0f); translationX = (1 - shade.value) * -16.dp.toPx() * (if (Lang.rtl) -1 else 1) }.padding(start = 50.dp).clearAndSetSemantics { }, Alignment.CenterStart) { T(label, color = if (lit) C.ink else if (on) LocalAccent.current else C.dust, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, lines = 1) }
+                    if (railOpen || showing) Box(Modifier.height(tall).wrapContentWidth(Alignment.Start, true).graphicsLayer { alpha = (shade.value * 2 - 1).coerceAtLeast(0f); translationX = (1 - shade.value) * -16.dp.toPx() * (if (Lang.rtl) -1 else 1) }.padding(start = 50.dp).widthIn(max = menuWide - 28.dp - 50.dp - 14.dp).clearAndSetSemantics { }, Alignment.CenterStart) { val c = if (lit) C.ink else if (on) LocalAccent.current else C.dust
+                        if (below.isEmpty()) T(label, color = c, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, lines = 1) else Column { T(label, size = 15, color = if (lit) C.ink else C.linen, weight = FontWeight.Medium, lines = 1); T(below, size = 12, color = c, lines = 1) } }
                 }
-                entry("profile", "${profile.name.opening}, switch profile", false, { app.leave() }) { Avatar(profile, 24.dp) }
-                Spacer(Modifier.height(14.dp))
-                if (nav.corner != null) { entry("grow", "Full screen", false, { nav.grow() }) { Icon("grow", it) }; entry("stop", "Stop", false, { nav.corner = null }) { Icon("close", it) } }
-                for ((k, l) in shown) { if (k == "settings") Spacer(Modifier.weight(1f)); entry(k, l, nav.tab == k, { if (nav.tab == k) goBack() else nav.tab = k }) { Icon(k, it) } }
+                entry("profile", profile.name.raw, false, "Switch profile", { app.leave() }) { Avatar(profile, 24.dp) }
+                Spacer(Modifier.height(if (nav.corner == null) 14.dp else 8.dp))
+                if (nav.corner != null) { entry("grow", "Full screen", false, act = { nav.grow() }) { Icon("grow", it) }; entry("stop", "Stop", false, act = { nav.corner = null }) { Icon("close", it) } }
+                for ((k, l) in shown) { if (k == "settings") Spacer(Modifier.weight(1f)); entry(k, l, nav.tab == k, act = { if (nav.tab == k) goBack() else nav.tab = k }) { Icon(k, it) } }
             }
         }
     }
     if (leaving) { val c = androidx.compose.ui.platform.LocalContext.current; Confirm("Leave Tandem?", "Your place is saved.", "Leave", { leaving = false }, no = "Stay") { if (profile.locked) app.leave(); (c as android.app.Activity).finish() } }
 }
 
+/** How wide the open menu is. Every name in it has to fit, in each language. */
+private val menuWide = 240.dp
 private fun Modifier.onFocused(f: (Boolean) -> Unit) = onFocusChanged { f(it.hasFocus) }
 
 /** One row on Home. Built-in rows have fixed keys, the rest come from add-on catalogues. */
@@ -144,11 +147,19 @@ fun saveRows(app: App, rows: List<Pair<HomeRow, Boolean>>) = app.settings.put("h
             if (app.firstRun) Loading("Setting up for the first time") else Notice("Nothing to browse yet", "Tandem couldn't reach its catalogue. Check this TV's internet connection, then try again.") { Btn("Try again", { app.installDefaults() }, main = true, first = true) }
         }; return
     }
+    // Every row can be turned off, and every add-on that brings some.
+    if (rows.isEmpty()) {
+        LaunchedEffect(Unit) { hero = null; sub = "" }
+        Box(Modifier.fillMaxSize().padding(wideSide), Alignment.CenterStart) {
+            if (app.profile?.limited == true) Notice("Home is empty", "What you watch will be here.")
+            else Notice("Home is empty", "Turn on some rows under Home rows, or add an add-on that has films and shows.") { Btn("Open settings", { nav.tab = "settings" }, main = true, first = true) }
+        }; return
+    }
     val goingKeys = going.map { "continue/${it.title.key}" }; val wishKeys = wish.map { "wish/${it.title.key}" }; val newsKeys = news.map { "new/${it.first.key}" }; val chanKeys = chans.map { "chan/${it.key}" }
     Follow(goingKeys); Follow(wishKeys); Follow(newsKeys); Follow(chanKeys)
     val wide = s[P.backdrops]; val tall = posterDp.getValue(s[P.posterSize]).dp * 1.5f
     @Composable fun line(ri: Int, r: HomeRow) {
-        val focus: (Title, String) -> Unit = { t, x -> hero = t; sub = x }; val cell = if (wide) 0.dp else tall / 1.5f
+        val focus: (Title, String) -> Unit = { t, x -> hero = t; sub = x }; val cell = if (wide || !s[P.openPoster]) 0.dp else tall / 1.5f
         when (r.key) {
             "continue" -> Shelf(r.name, "continue", keys = goingKeys, cell = cell) { itemsIndexed(going, key = { _, e -> e.title.key }) { i, e ->
                 val label = goingLabel(e)
@@ -173,7 +184,7 @@ fun saveRows(app: App, rows: List<Pair<HomeRow, Boolean>>) = app.settings.put("h
         Behind(behind?.takeIf { !it.live }?.let { more[it.key] ?: it }?.let { it.background.ifEmpty { it.poster } }.orEmpty(), Look.HOME)
         // The rows take what they need: a name, the posters, and the name of the row after.
         val density = androidx.compose.ui.platform.LocalDensity.current
-        val room = with(density) { nameTall.toDp() }.coerceAtLeast(24.dp).let { n -> n + 14.dp + (if (wide) tall * .78f else tall) + (if (s[P.titles] && !wide) 28.dp else 0.dp) + 8.dp + 22.dp + n + 10.dp }
+        val room = (if (nameTall > 0) with(density) { nameTall.toDp() } else 24.dp).let { n -> n + 14.dp + (if (wide) tall * .78f else tall) + (if (s[P.titles] && !wide) 28.dp else 0.dp) + 8.dp + 22.dp + n + 10.dp }
         if (Form.tv) Icon("menu", C.linen, 22.dp, Modifier.padding(start = 32.dp, top = 28.dp)); Clock(Modifier.align(Alignment.TopEnd).padding(end = 48.dp, top = 28.dp))
         Box(Modifier.align(Alignment.BottomStart).padding(start = 32.dp, bottom = room + 16.dp)) { Swap(hero?.let { (more[it.key] ?: it) to sub }, { it?.first?.key }) { x -> x?.let { (h, line) ->
             Column(Modifier.width(420.dp)) { NameArt(h, if (tall > 170.dp) 66.dp else 92.dp, 38, Modifier.padding(bottom = 12.dp), 400.dp, low = true); T(facts(h).ifEmpty { line }, Modifier.padding(bottom = 6.dp), 15, FontWeight.Medium, lines = 1); T(h.about.raw, size = 15, lines = 2) }
@@ -229,8 +240,10 @@ private var nameTall by mutableIntStateOf(0)
     LaunchedEffect(inside) { if (!inside) { snapshotFlow { state.isScrollInProgress }.first { !it }; val off = state.layoutInfo.visibleItemsInfo.minOfWithOrNull(compareBy { kotlin.math.abs(it) }) { it.offset } ?: 0; if (off != 0 && state.canScrollForward) state.animateScrollBy(off.toFloat(), Motion.of(260)) } }
     val straight = Modifier.onFocusChanged { inside = it.hasFocus; if (it.hasFocus) memory.lane = ::lane }.focusProperties { onEnter = { if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Up || requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Down) runCatching { door()?.requestFocus() } } }.focusGroup()
     CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides remember(rest, right) { RestAt(rest, right) }, LocalSpread provides spread.takeIf { cell > 0.dp && Form.tv }) {
-        // There's room after the last poster for it to come to rest in the same place as all the others.
-        val end = if (cell > 0.dp && Form.tv) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - edge - cell).coerceAtLeast(48.dp) else if (Form.phone) edge else 48.dp
+        // There's room after the last poster for it to come to rest in the same place as all the others. A row that fits the screen as it is stays put.
+        val screen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp; val density = androidx.compose.ui.platform.LocalDensity.current
+        val one by remember { derivedStateOf { state.layoutInfo.run { val w = visibleItemsInfo.firstOrNull()?.size ?: 0; with(density) { if (totalItemsCount * (w + mainAxisItemSpacing) > (screen - edge - 48.dp).toPx()) w.toDp() else 0.dp } } } }
+        val end = if (Form.phone) edge else if (!Form.tv || cell == 0.dp && one == 0.dp) 48.dp else (screen - edge - if (cell > 0.dp) cell else one).coerceAtLeast(48.dp)
         LazyRow(Modifier.padding(start = edge - near).then(straight), state, contentPadding = PaddingValues(start = near, end = end, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(if (Form.phone) 10.dp else 12.dp), content = items)
     }
 } }
@@ -242,13 +255,13 @@ private var nameTall by mutableIntStateOf(0)
     Shelf(r.name, r.key, cell = cell) {
         val l = list
         if (failed) item { Btn("${r.catalog!!.addon.name.opening} didn't answer. Try again", { again++ }, key = "retry${r.key}") }
-        else if (l == null) items(8) { Box((if (r.catalog?.type in liveTypes) Modifier.size(158.dp, 89.dp) else posterDp.getValue(app.settings[P.posterSize]).dp.let { Modifier.size(it, it * 1.5f) }).breathing().background(C.button, androidx.compose.foundation.shape.RoundedCornerShape(7.dp))) }
+        else if (l == null) items(8) { Box((if (r.catalog?.type in liveTypes) Modifier.size(158.dp, 89.dp) else posterDp.getValue(app.settings[P.posterSize]).dp.let { if (app.settings[P.backdrops]) Modifier.size(it * 1.17f * 16 / 9, it * 1.17f) else Modifier.size(it, it * 1.5f) }).breathing().background(C.button, androidx.compose.foundation.shape.RoundedCornerShape(7.dp))) }
         else itemsIndexed(l, key = { _, t -> t.key }) { i, t -> Poster(t, "${r.key}/${t.key}", app.settings, { if (t.live) app.live.line = l; open(t) }, onLong = { long(t) }, onFocus = { focus(t) }, first = first && i == 0, entry = app.library.entries[t.key], at = i) }
     }
 }
 
 /** What Continue watching says under a title: where you are, or what comes next. */
-private fun goingLabel(e: Entry): String = if (e.resuming) e.lastLabel.ifEmpty { e.videos[e.lastVideo]?.let { if (it.dur > 100_000) "${clock(it.dur - it.pos)} left" else "Started" }.orEmpty() } else e.next?.let { if (it.out() || it.loose) it.said else "${it.code} airs ${day(it.aired)}" }.orEmpty()
+private fun goingLabel(e: Entry): String = if (e.resuming) e.lastLabel.ifEmpty { e.videos[e.lastVideo]?.let { it.left?.let { l -> "$l left" } ?: "Started" }.orEmpty() } else e.next?.let { if (it.out() || it.loose) it.said else "${it.code} airs ${day(it.aired)}" }.orEmpty()
 
 /** All of one Home row, opened from the menu on a long press. */
 @Composable fun WholeScreen(app: App, nav: Nav, r: Route.Whole) {

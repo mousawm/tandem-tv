@@ -123,6 +123,14 @@ class Engine(private val context: Context, private val settings: () -> Settings)
         return call("POST", "/lan/$hash/$file").let { "http://$ip:${it.optInt("port")}${it.str("path")}" }
     }
     suspend fun closeLan() { if (running) runCatching { call("DELETE", "/lan") } }
+    /** Loads the beginning of a file that comes next, while what's playing has enough. */
+    suspend fun ahead(hash: String, file: Int) { if (running) runCatching { call("POST", "/ahead/$hash/$file") }.onFailure { if (it is CancellationException) throw it; Log.add("Engine", "Next episode: ${it.message}") } }
+    /** The torrent of an episode that's ready but hasn't been played yet. */
+    var warm = ""
+    /** The torrent someone has asked to play. Giving up on getting it ready must not take it away from them. */
+    var asked = ""
+    /** Lets that go, when nobody is going to watch it. */
+    suspend fun cool() { val h = warm; warm = ""; if (h.isNotEmpty() && h != asked) drop(h) }
     suspend fun drop(hash: String) { if (running) runCatching { call("DELETE", "/torrent/$hash") } }
 
     fun version(): String = "Tandem engine, anacrolix/torrent 1.66.2"

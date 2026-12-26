@@ -44,6 +44,7 @@ import kotlinx.coroutines.*
 val LocalHead = compositionLocalOf<FocusRequester?> { null }
 @Composable fun Modifier.head() = LocalHead.current?.let { focusRequester(it) } ?: this
 private val LocalTop = compositionLocalOf<androidx.compose.foundation.lazy.LazyListState?> { null }
+/** A line that comes and goes stays an item of its own, empty meanwhile. Otherwise everything below it is made anew, and the highlight is lost. */
 @Composable private fun PageList(content: LazyListScope.() -> Unit) = LazyColumn(state = LocalTop.current ?: rememberLazyListState(), contentPadding = inPage(), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 fun inPage() = if (Form.phone) PaddingValues(20.dp, 6.dp, 20.dp, 32.dp) else PaddingValues(16.dp, 28.dp, 48.dp, 48.dp)
 
@@ -99,7 +100,7 @@ fun inPage() = if (Form.phone) PaddingValues(20.dp, 6.dp, 20.dp, 32.dp) else Pad
     PageList {
         item { T("Add-ons supply catalogues, details, sources and subtitles. Any Stremio add-on address works. Add-ons are made by other people, so only install ones you trust.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
         item { Acts(Modifier.padding(bottom = 8.dp)) { Btn("Add by address", { add = true }, Modifier.head(), icon = "plus"); if (app.addons.lists().isNotEmpty()) Btn("Find add-ons", { nav.go(Route.Finder()) }); Btn("Update all", { scope.launch { note = "Updating"; app.addons.update(); note = "Add-ons are up to date" } }) } }
-        if (note.isNotEmpty()) item { T(note, Modifier.spoken(), color = C.dust) }
+        item { if (note.isNotEmpty()) { T(note, Modifier.spoken(), color = C.dust) } }
         items(app.addons.list, key = { it.url }) { a -> Line("a${a.url}", a.name, a.about, if (a.on) "" else "Off") { sel = a } }
         item { T("To paste an address from your phone, go to Phone and backup.", Modifier.padding(top = 8.dp), 14, color = C.dust) }
     }
@@ -123,9 +124,11 @@ fun inPage() = if (Form.phone) PaddingValues(20.dp, 6.dp, 20.dp, 32.dp) else Pad
         item { val d = remember(app.plans.drive) { app.plans.dir() }; val to = app.plans.drive; val away = remember(to) { app.plans.away }
             Line("recTo", "Save recordings on", if (away) "The USB drive isn't connected or is full, so they go to this TV for now." else if (to == "shared") "Made on this TV first, then moved to ${app.plans.share?.name.orEmpty().raw}." else if (d?.dir?.path?.contains("/Android/") == false) "In the folder Tandem recordings." else "They belong to Tandem: Android deletes them if Tandem is removed.", if (to == "shared") "Shared storage" else when { to == "tv" -> "This TV"; to.isNotEmpty() -> "USB drive"; else -> "Drive with the most room" } + d?.takeIf { Form.tv }?.let { "   " + bytes(it.free).raw }.orEmpty()) { where = true } }
         item { Line("recEarly", "Start recordings early", "Programmes sometimes begin before the time in the guide.", extraTime(app.plans.early)) { round = 1 } }
-        item { Line("recLate", "Keep recording after the end", "For programmes that run late, such as matches. You can also change it for one recording.", extraTime(app.plans.late)) { round = 2 } } }
+        item { Line("recLate", "Keep recording after the end", "For programmes that run late, such as matches. You can also change it for one recording.", extraTime(app.plans.late)) { round = 2 } }
+        item { Line("recMost", "Episodes to keep", "For programmes that record every episode. When there are more, the oldest is deleted. You can also change it for one programme.", mostText(app.plans.most)) { round = 3 } } }
     if (round == 1) Pick("Start recordings early", BEFORE.map { m -> Item(extraTime(m * 60_000L), app.plans.early == m * 60_000L) { app.plans.extra(before = m * 60_000L) } }, { round = 0 })
     if (round == 2) Pick("Keep recording after the end", AFTER.map { m -> Item(extraTime(m * 60_000L), app.plans.late == m * 60_000L) { app.plans.extra(after = m * 60_000L) } }, { round = 0 })
+    if (round == 3) MostPick(app, null) { round = 0 }
     if (where) WherePick(app, { where = false }) { note = it }
     when (val x = sel) {
         is ChannelList -> Pick(x.name.raw, listOfNotNull(if (x.url.isEmpty()) null else Item("Update now") { run("Reading the list") { val l = live.add(x.name, x.url); "Found ${l.count} channels" } }, Item("Rename") { name = x }, Item("Remove") { live.remove(x) }), { sel = null })
@@ -139,25 +142,26 @@ fun inPage() = if (Form.phone) PaddingValues(20.dp, 6.dp, 20.dp, 32.dp) else Pad
 @Composable private fun AccountsPage(app: App) {
     val t = app.trakt; var code by remember { mutableStateOf<DeviceCode?>(null) }; var note by remember { mutableStateOf("") }; val scope = rememberCoroutineScope(); var out by remember { mutableStateOf("") }
     val k = app.simkl; val m = app.mal; var knote by remember { mutableStateOf("") }; var phone by remember { mutableStateOf(false) }
+    Follow(listOfNotNull(if (t.connected) "tsync" else "tgo", "tout".takeIf { t.connected }, if (k.connected) "ksync" else "kgo", "kout".takeIf { k.connected }, if (m.connected) "mout" else "mgo"))
     PageList {
         item { T("Trakt", size = 20, weight = FontWeight.SemiBold); T("Keeps your watchlist, history and progress in step across devices. Trakt asks each app to have its own code: create a free app at developer.trakt.tv, then send its client ID from your phone or type it here.", Modifier.padding(vertical = 8.dp), 14, color = C.dust) }
-        if (!t.connected) { item { PrefRow(app, P.traktId) }; if (app.settings[P.traktSecret].isNotEmpty()) item { PrefRow(app, P.traktSecret) } }
+        item { if (!t.connected) PrefRow(app, P.traktId) }; item { if (!t.connected && app.settings[P.traktSecret].isNotEmpty()) PrefRow(app, P.traktSecret) }
         item { if (t.connected) Line("tsync", "Sync now", if (t.waiting > 0) waits(t.waiting) else t.status.ifEmpty { "Connected${if (t.user.isEmpty()) "" else " as ${t.user}"}" }) { if (!t.busy) scope.launch { if (t.sync()) app.refreshShows() } }
             else Line("tgo", "Connect", if (t.ready) "Shows a code to enter on your phone." else "Add the client ID first.") { if (t.ready) scope.launch { note = ""; try { val c = t.begin(); code = c; val e = t.finish(c); code = null; note = e ?: "Connected"; if (e == null) app.refreshShows() } catch (e: CancellationException) { throw e } catch (e: Exception) { code = null; note = e.message ?: "Couldn't reach Trakt" } } } }
-        if (note.isNotEmpty()) item { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) }
+        item { if (note.isNotEmpty()) { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) } }
         if (t.connected) { items(P.trakt, key = { it.key }) { PrefRow(app, it) }; item { Line("tout", "Disconnect", "Your library stays on this TV.") { out = "Trakt" } } }
         else if (t.browsable) item { T("Trending and popular lists already work without connecting. Look in Discover.", Modifier.padding(8.dp), 14, color = C.dust) }
-        if (t.connected) item { T("Your lists are in Discover. To put one on Home, use Home rows.", Modifier.padding(8.dp), 14, color = C.dust) }
+        item { if (t.connected) { T("Your lists are in Discover. To put one on Home, use Home rows.", Modifier.padding(8.dp), 14, color = C.dust) } }
 
         item { T("Simkl", Modifier.padding(top = 22.dp), 20, FontWeight.SemiBold); T("Tracks films, shows and anime. Create a free app at simkl.com/settings/developer, choose the type for TVs and devices, then enter its client ID here or on your phone.", Modifier.padding(vertical = 8.dp), 14, color = C.dust) }
-        if (!k.connected) item { PrefRow(app, P.simklId) }
+        item { if (!k.connected) { PrefRow(app, P.simklId) } }
         item { if (k.connected) Line("ksync", "Sync now", if (k.waiting > 0) waits(k.waiting) else k.status.ifEmpty { "Connected" }) { if (!k.busy) scope.launch { if (k.sync()) app.refreshShows() } }
             else Line("kgo", "Connect", if (k.ready) "Shows a code to scan with your phone." else "Add the client ID first.") { if (k.ready) scope.launch { knote = ""; try { val c = k.begin(); code = c; val e = k.finish(c); code = null; knote = e ?: "Connected"; if (e == null) app.refreshShows() } catch (e: CancellationException) { throw e } catch (e: Exception) { code = null; knote = e.message ?: "Couldn't reach Simkl" } } } }
-        if (knote.isNotEmpty()) item { T(knote, Modifier.padding(8.dp).spoken(), color = C.dust) }
+        item { if (knote.isNotEmpty()) { T(knote, Modifier.padding(8.dp).spoken(), color = C.dust) } }
         if (k.connected) { items(P.simkl, key = { it.key }) { PrefRow(app, it) }; item { Line("kout", "Disconnect", "Your library stays on this TV.") { out = "Simkl" } } }
 
         item { T("MyAnimeList", Modifier.padding(top = 22.dp), 20, FontWeight.SemiBold); T("Keeps your anime list up to date and adds anime lists to Discover. Create an app at myanimelist.net/apiconfig with the redirect address ${Mal.BACK}, then enter its client ID here or on your phone.", Modifier.padding(vertical = 8.dp), 14, color = C.dust) }
-        if (!m.connected) { item { PrefRow(app, P.malId) { app.addons.refresh() } }; item { PrefRow(app, P.malSecret) } }
+        item { if (!m.connected) PrefRow(app, P.malId) { app.addons.refresh() } }; item { if (!m.connected) PrefRow(app, P.malSecret) }
         item { if (m.connected) Line("mout", "Disconnect", "Connected${if (m.user.isEmpty()) "" else " as ${m.user}"}") { out = "MyAnimeList" } else Line("mgo", "Connect", if (m.ready) "You sign in on your phone." else "Add the client ID first.") { if (m.ready) phone = true } }
         if (m.connected) items(P.mal, key = { it.key }) { PrefRow(app, it) }
     }
@@ -177,7 +181,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     PageList {
         item { T("Play a film on a Chromecast, or on Kodi in another room. Hold OK on a source and choose Play on another device. Chromecasts found on your network appear by themselves; Kodi needs remote control via HTTP turned on in its settings.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
         item { Btn("Add by address", { add = true }, Modifier.head(), icon = "plus") }
-        if (note.isNotEmpty()) item { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) }
+        item { if (note.isNotEmpty()) { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) } }
         items(saved, key = { it.key }) { d -> Line("d${d.key}", d.name, "${d.what}, ${d.host}", "Saved") { sel = d } }
         items(near, key = { it.key }) { d -> Line("d${d.key}", d.name, "${d.what}, ${d.host}", "Found nearby") { sel = d } }
     }
@@ -194,7 +198,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     fun move(k: String, by: Int) { val l = homeRows(app, true).toMutableList(); val i = l.indexOfFirst { it.first.key == k }; val j = (i + by).coerceIn(0, l.lastIndex); l.add(j, l.removeAt(i)); saveRows(app, l) }
     PageList {
         item { T("Choose what Home shows and in which order." + if (app.canShowRows) " Any row can also go on the TV's own home screen." else "", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
-        if (note.isNotEmpty()) item { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) }
+        item { if (note.isNotEmpty()) { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) } }
         items(rows, key = { it.first.key }) { (r, on) -> Line("r${r.key}", r.name, r.catalog?.addon?.name.orEmpty(), (if (on) "Shown" else "Hidden") + if (r.key in app.tvRows()) ", TV home" else "") { sel = r.key } }
         item { Btn("Reset to default", { app.settings.put("home.rows", null) }) }
     }
@@ -214,7 +218,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
     FocusScope(spot) { Follow(list.map { "u${it.id}" }); PageList {
         item { T("Each profile has its own library, settings and accounts. Add-ons are shared.", Modifier.padding(bottom = 8.dp), 14, color = C.dust) }
         items(list, key = { it.id }) { p -> Press("u${p.id}", { sel = p; act = if (p.locked && p.id != app.profile?.id && !owner) "ask menu" else "menu" }, Modifier.fillMaxWidth(), round = 12.dp, back = C.glass) { f -> Row(Modifier.padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) { Avatar(p, 34.dp); Column { T(p.name, color = if (f) C.ink else C.linen); T(listOfNotNull(if (p.id == app.profile?.id) "Watching now" else null, if (p.locked) "Locked" else null, if (p.age > 0) "Child, ${ageName(p).lowercase()}" else if (p.limited) "Limited" else null, if (p.kid.asks.isNotEmpty()) "Has a wish" else null).joinToString(", "), size = 13, color = if (f) C.ink else C.dust) } } } }
-        if (list.size < 8) item { Acts(Modifier.padding(top = 8.dp)) { Btn("Add profile", { act = "add" }, icon = "plus"); Btn("Add a child", { act = "kid" }, icon = "plus") } }
+        item { if (list.size < 8) { Acts(Modifier.padding(top = 8.dp)) { Btn("Add profile", { act = "add" }, icon = "plus"); Btn("Add a child", { act = "kid" }, icon = "plus") } } }
     } }
     val p = sel; fun put(x: Profile) { app.changed(x) }
     Step(if (act in setOf("limits", "face", "name", "lock", "delete", "ask lock", "ask open")) ({ act = "menu" }) else null) { when {
@@ -248,13 +252,16 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
         item { T("From your phone you can paste add-on addresses, account codes and storage details, and save or restore a backup. The page works while this screen is open.", Modifier.padding(bottom = 14.dp), 14, color = C.dust) }
         item { PhoneCode(app) { got = it } }
         val said = when (val g = got) { is FromPhone.Magnet, is FromPhone.Torrent -> "To play a torrent, use Open torrent in the menu, then send it again."; is FromPhone.Channels -> "Added ${g.list.count} channels. Look under Live TV."; is FromPhone.Storage -> g.note; else -> "" }
-        if (said.isNotEmpty()) item { T(said, Modifier.padding(top = 12.dp)) }
+        item { if (said.isNotEmpty()) { T(said, Modifier.padding(top = 12.dp)) } }
         item { T("Cloud backup", Modifier.padding(top = 24.dp), 20, FontWeight.SemiBold); T("Keeps a locked copy of your add-ons, settings, channels and library on storage you already have. Account sign-ins aren't included.", Modifier.padding(vertical = 8.dp), 14, color = C.dust) }
-        items(P.cloud, key = { it.key }) { PrefRow(app, it) }
-        if (note.isNotEmpty()) item { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) }
+        items(P.cloud - P.cloudStep, key = { it.key }) { PrefRow(app, it) }
+        item { if (note.isNotEmpty()) { T(note, Modifier.padding(8.dp).spoken(), color = C.dust) } }
         val missing = if (app.settings[P.cloudUrl].isEmpty()) "Add the WebDAV address first." else if (!c.ready) "Choose a backup password of at least 6 characters first." else ""
         item { Line("cput", "Back up now", missing.ifEmpty { if (c.last == 0L) "Nothing saved from this TV yet." else "Last saved ${day(c.last)}." }) { if (c.ready) run("Saving", "Saved to your storage") { c.save(Backup.make(app)) } } }
         item { Line("cget", "Restore from your storage", missing.ifEmpty { "Looks for this profile's backup, by its name." }) { if (c.ready) ask = true } }
+        val step = app.step; suspend fun match() { if (step.match()) app.refreshShows() }
+        item { PrefRow(app, P.cloudStep) { if (step.on) run("Syncing", "") { match() } } }
+        item { if (app.settings[P.cloudStep]) { Line("cstep", "Sync now", missing.ifEmpty { step.bad }.ifEmpty { if (step.at == 0L) "Not synced since the app opened." else if (step.others.isEmpty()) "Last synced at ${hour(step.at)}. No other TV has joined yet." else "Last synced at ${hour(step.at)}, with ${step.others.joinToString { it.opening }}." }) { if (step.on) run("Syncing", "") { match() } } } }
     }
     if (ask) Confirm("Restore this backup?", "Settings here are replaced by the ones in the backup. Its library, add-ons and channels are added to yours.", "Restore", { ask = false }) { run("Restoring", "Restored") { Backup.restore(app, c.load()) } }
 }
@@ -268,7 +275,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
         item { PrefRow(app, P.updateFrom) }
         item { PrefRow(app, P.updateAuto) }
         item { Line("upd", "Check for updates", upnote.ifEmpty { "This is version ${BuildConfig.VERSION_NAME}." }) { scope.launch { upnote = "Checking"; upnote = try { val u = Updates.check(app); app.update = u; if (u == null) "You have the newest version." else "" } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message ?: "That didn't work." } } } }
-        if (Form.tv) item { Line("updphone", "Update from your phone", "Send a newer Tandem file that's on your phone.") { show = if (Updates.may(app) || Updates.gate(app) == null) "updphone" else "allow" } }
+        item { if (Form.tv) { Line("updphone", "Update from your phone", "Send a newer Tandem file that's on your phone.") { show = if (Updates.may(app) || Updates.gate(app) == null) "updphone" else "allow" } } }
         item { Line("log", "Activity log", if (Log.crashed) "Tandem closed by itself recently. The reason is in here." else "Recent messages, useful when something doesn't work.") { show = "log"; Log.read() } }
         item { Line("dev", "About this TV", "What it can play.") { show = "dev" } }
         item { Line("hist", "Clear library and history", "Only on this TV and profile.") { show = "clear" } }
@@ -280,7 +287,7 @@ private fun waits(n: Int) = if (n == 1) "1 change is waiting to be sent" else "$
         "updphone" -> Panel({ show = "" }, 560.dp, "Update from your phone") { T("Update from your phone", size = 20, weight = FontWeight.SemiBold); T("Choose the file on the page that opens. Your films, settings and sign-ins stay.", Modifier.padding(top = 4.dp, bottom = 14.dp), 14, color = C.dust); PhoneCode(app, page = "app") {}; Spacer(Modifier.height(14.dp)); Btn("Close", { show = "" }, first = true) }
         "allow" -> Allow(app, {}, { show = "" }) { show = "updphone" }
         "dev" -> Panel({ show = "" }, 600.dp) { T("About this TV", size = 20, weight = FontWeight.SemiBold); Spacer(Modifier.height(10.dp)); for ((k, v) in remember { device(app) }) Row(Modifier.padding(vertical = 3.dp)) { T(k, Modifier.width(150.dp), 15, color = C.dust); T(v, size = 15) }; Spacer(Modifier.height(12.dp)); Btn("Close", { show = "" }, first = true) }
-        "clear" -> Confirm("Clear this library?", "Watchlist, history, collections and progress are erased from this TV. This can't be undone. Trakt, Simkl and MyAnimeList aren't changed.", "Clear library", { show = "" }) { app.library.clear(); listOf("trakt.watchlist", "trakt.seen", "trakt.rated", "trakt.activity", "simkl.watchlist", "simkl.seen", "simkl.rated", "simkl.all").forEach { app.settings.put(it, null) }; app.publishWatchNext() }
+        "clear" -> Confirm("Clear this library?", if (app.step.on) "Watchlist, history, collections and progress are erased from this TV and the ones kept in step with it. This can't be undone. Trakt, Simkl and MyAnimeList aren't changed." else "Watchlist, history, collections and progress are erased from this TV. This can't be undone. Trakt, Simkl and MyAnimeList aren't changed.", "Clear library", { show = "" }) { app.library.clear(); app.step.cleared(); listOf("trakt.watchlist", "trakt.seen", "trakt.rated", "trakt.heard", "simkl.watchlist", "simkl.seen", "simkl.rated", "simkl.all").forEach { app.settings.put(it, null) }; app.publishWatchNext() }
         "about" -> Panel({ show = "" }, 600.dp) { T("Tandem ${BuildConfig.VERSION_NAME}", size = 20, weight = FontWeight.SemiBold); T("An independent app. Not connected to Stremio, Syncler, Trakt, Simkl or MyAnimeList. It has no films of its own: what you can play comes from the add-ons and torrents you choose.", Modifier.padding(top = 12.dp), 15, color = C.dust); T("Free software under the GNU GPL 3, without any warranty. The source code is at {}.".let { tr(it).replace("{}", "github.com/${Updates.HOME}") }.raw, Modifier.padding(top = 10.dp), 15, color = C.dust); T("${app.engine.version()} (MPL 2.0). AndroidX Media3 (Apache 2.0) with FFmpeg audio by Jellyfin (GPL 3.0). VLC (LGPL 2.1). OkHttp, Coil, ZXing, NanoHTTPD, go-smb2. Alexandria font (OFL 1.1). Age ratings from Wikidata (CC0).".raw, Modifier.padding(vertical = 10.dp), 15, color = C.dust); Btn("Close", { show = "" }, first = true) }
     }
 }

@@ -131,7 +131,7 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
     fun percent() = if (st.dur > 0) st.pos * 100f / st.dur else 0f
     LaunchedEffect(again) { while (true) {
         error = ""; st = FarState(waiting = true); parts = emptyList(); skipped = emptySet(); var hash = ""; var f: Far? = null; var began = false; var over = false; var ahead: Deferred<PlayRequest?>? = null; val r = r
-        fun look() { if (ahead == null && r.episode != null && s[P.nextAuto] && !app.sleepAfter) ahead = app.scope.async { try { nextOf(app, r)?.copy(on = d) } catch (e: IOException) { null } } }
+        fun look() { if (ahead == null && r.episode != null && s[P.nextAuto] && !app.sleepAfter) ahead = app.scope.async { try { nextOf(app, r)?.copy(on = d)?.let { ready(app, it, hash) } } catch (e: IOException) { null } } }
         fun save() { if (began && st.dur > 0 && st.pos > 5_000 && r.title.type != "tv") app.progress(r, r.source, st.pos, st.dur) }
         try {
             note = if (r.source.torrent) "Starting the torrent engine" else "Connecting to ${d.name}"
@@ -141,8 +141,8 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
             val url = if (o.hash.isNotEmpty()) app.engine.openLan(o.hash, o.file) else o.url
             val place = if (d.kind == "kodi" && !url.contains(".m3u8") && !url.contains(".mpd")) app.kodi.open(r, o, url) else null
             f = if (d.kind == "kodi") KodiFar(app.net, d).also { it.feed = place?.feed.orEmpty() } else CastFar(d); note = "Opening on ${d.name}"
-            val saved = app.library[r.title].videos[r.video]?.takeIf { it.started && it.dur != 100_000L }
-            f.load(place?.url ?: url, r.title.name, r.episode?.label.orEmpty(), r.title.poster, mimeOf(o.files.getOrNull(o.file)?.name ?: o.url), if (r.from == 0L || saved == null) 0 else saved.pos)
+            val saved = app.library[r.title].videos[r.video]?.takeIf { it.started }?.from(minutesOf(r.meta?.runtime.orEmpty()))
+            f.load(place?.url ?: url, r.title.name, r.episode?.label.orEmpty(), r.title.poster, mimeOf(o.files.getOrNull(o.file)?.name ?: o.url), if (r.from == 0L || saved == null) 0 else saved)
             far = f; note = ""; var misses = 0; var n = 0; val tongues = (f as? KodiFar)?.let { Tongues(app, r, it) }; var still = 0; suspend fun languages() { try { tongues?.set() } catch (e: IOException) { Log.add("Kodi", "Languages: ${e.message}") } }
             while (true) {
                 delay(1000)
@@ -150,7 +150,7 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
                 if (x.error.isNotEmpty()) throw IOException(x.error)
                 // Neither Kodi over the network nor a Chromecast says whether a film ran out or was stopped, but one that ran out was at its end.
                 if (x.ended) { over = began && st.dur > 0 && st.dur - st.pos < 15_000; if (over) st = st.copy(pos = st.dur); break }
-                if (x.playing && !x.waiting) app.watching(r)
+                if (x.playing && !x.waiting) app.watching(r.title)
                 if (x.dur > 0) { val was = st; st = x; still = if (x.playing && !x.waiting && x.pos == was.pos) still + 1 else 0; if (still == 0) { if (note.isNotEmpty()) note = "" } else if (still % 15 == 6 && o.hash.isNotEmpty()) { val w = app.engine.swarm(o.hash); note = "Waiting for the torrent"; (f as? KodiFar)?.say(tr(note), tr(speedLine(w)), 6000) }
                     if (s[P.prefetchNext] && x.dur - x.pos < 180_000) look()
                     if (!began) { began = true; languages(); if (r.episode != null && s[P.skipIntro] != "off") launch { parts = Skips.find(app, r, x.dur).filter { it.kind != "outro" } }; app.scrobble("start", r, percent()) } else if (was.playing != x.playing && !x.waiting) app.scrobble(if (x.playing) "start" else "pause", r, percent()) } else st = st.copy(waiting = true)
@@ -160,7 +160,7 @@ private suspend fun measure(app: App, url: String, headers: Map<String, String>,
         finally {
             far = null; save(); if (began) app.scrobble("stop", r, percent())
             withContext(NonCancellable) { f?.let { x -> withTimeoutOrNull(4000) { runCatching { x.stop() } }; x.close(); if (d.kind == "kodi") app.kodi.shut() }; app.engine.closeLan(); if (hash.isNotEmpty()) app.engine.drop(hash) }
-            KeepAlive.stop(app); app.handedOver = false; if (!over) ahead?.cancel()
+            KeepAlive.stop(app); app.handedOver = false; if (!over) { ahead?.cancel(); app.scope.launch { app.engine.cool() } }
         }
         if (error.isNotEmpty()) break
         note = "Next episode"; if (over) look(); val next = if (over) ahead?.await() else null; app.sleepAfter = false

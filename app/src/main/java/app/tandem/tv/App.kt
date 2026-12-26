@@ -34,6 +34,8 @@ class App : Application(), SingletonImageLoader.Factory {
     lateinit var simkl: Simkl; private set
     lateinit var mal: Mal; private set
     lateinit var cloud: Cloud; private set
+    lateinit var step: InStep; private set
+    val here by lazy { Here(this) }
     /** Episodes of followed shows that came out this week, for Home. */
     var newEpisodes by mutableStateOf<List<Pair<Title, Episode>>>(emptyList()); private set
     val animeIds by lazy { AnimeIds(net) }
@@ -84,6 +86,7 @@ class App : Application(), SingletonImageLoader.Factory {
         companions.values.forEach { it.third.close() }; if (::trakt.isInitialized) { trakt.close(); simkl.close() }
         trakt = Trakt(settings, net, library, addons, scope)
         simkl = Simkl(settings, net, library, scope); mal = Mal(settings, net, animeIds, addons, scope); cloud = Cloud(settings, net, p.name)
+        step = InStep(this, settings, library, cloud, stepFile(p)); library.onChange = step::soon
         addons.shelves = listOf(trakt, mal); addons.refresh()
         library.onWatchlist = { t, on -> trakt.watchlist(t, on); simkl.watchlist(t, on); mal.watchlist(t, on) }
         library.onWatched = { t, eps, on -> if (eps.none { it?.loose == true }) { trakt.watched(t, eps, on); simkl.watched(t, eps, on); if (on) mal.watched(t, eps) } }
@@ -93,10 +96,14 @@ class App : Application(), SingletonImageLoader.Factory {
         Lang.use(this, settings[P.language])
     }
 
+    private fun stepFile(p: Profile) = File(filesDir, "step_${p.id}.json")
+    /** Takes over what was watched on another TV. */
+    private suspend fun inStep() { val s = step; if (s.quietly() && s === step) refreshShows() }
+
     fun enter(p: Profile) {
         together = emptySet(); companions.clear()
         load(p); profile = p; mind(p)
-        synced = 0; syncing?.cancel(); syncing = scope.launch { syncNow(true); while (true) { delay(5 * 60_000); if (front) syncNow() } }
+        synced = 0; syncing?.cancel(); syncing = scope.launch { launch { inStep() }; syncNow(true); while (true) { delay(5 * 60_000); if (front) { launch { inStep() }; syncNow() } } }
         refreshShows(); daily(); NewEpisodes.plan(this)
         if (Updates.wanted(this)) scope.launch { runCatching { Updates.check(this@App)?.let { updateNow = true; update = it } }.onFailure { if (it is CancellationException) throw it; Log.add("Update", "${it.message}") } }
     }
@@ -109,7 +116,7 @@ class App : Application(), SingletonImageLoader.Factory {
         if (t.connected) news = t.sync(all) && t.moved; if (k.connected) news = k.sync() && k.moved || news
         if (news && t === trakt) refreshShows()
     }
-    fun back() { plans.wake(); plans.again(); if (profile != null) scope.launch { syncNow() } }
+    fun back() { plans.wake(); plans.again(); if (profile != null) scope.launch { launch { inStep() }; syncNow() } }
     /** Whether this profile may see a title. */
     fun mayShow(t: Title) = see(t) == See.YES
     fun see(t: Title) = profile?.let { ages.see(t, it) } ?: See.YES
@@ -121,7 +128,7 @@ class App : Application(), SingletonImageLoader.Factory {
     private var ticking: Job? = null
     fun tick() { left = profile?.takeIf { it.age > 0 && it.kid.timed }?.let { clock?.left(it.kid) } }
     /** Called for every second something plays. */
-    fun watching(r: PlayRequest) { clock?.count(if (r.title.live) ChannelName.tidy(r.title.name) else r.title.name) }
+    fun watching(t: Title) { clock?.count(if (t.live) ChannelName.tidy(t.name) else t.name) }
     private fun mind(p: Profile?) { ticking?.cancel(); clock?.close(); clock = null; left = null; if (p == null || p.age == 0) return
         clock = KidTime(KidTime.file(this, p.id)); tick(); ticking = scope.launch { while (true) { delay(3000); tick() } } }
 
@@ -149,7 +156,7 @@ class App : Application(), SingletonImageLoader.Factory {
     fun scrobble(action: String, r: PlayRequest, percent: Float) { if (r.title.type == "past" || r.episode?.loose == true) return; trakt.scrobble(action, r.title, r.episode, percent); simkl.scrobble(action, r.title, r.episode, percent) }
 
     fun changed(p: Profile) { profiles.put(p); if (profile?.id == p.id) { profile = p; sift(p); tick() } }
-    fun delete(p: Profile) { profiles.remove(p); together -= p.id; companions.remove(p.id); File(filesDir, "library_${p.id}.json").delete(); KidTime.file(this, p.id).delete(); getSharedPreferences("settings_${p.id}", MODE_PRIVATE).edit().clear().apply() }
+    fun delete(p: Profile) { profiles.remove(p); together -= p.id; companions.remove(p.id); File(filesDir, "library_${p.id}.json").delete(); stepFile(p).delete(); KidTime.file(this, p.id).delete(); getSharedPreferences("settings_${p.id}", MODE_PRIVATE).edit().clear().apply() }
     fun onMain(f: () -> Unit) { Handler(Looper.getMainLooper()).post(f) }
 
     /** Works out the next episode of every show being followed, for Home and the calendar. */

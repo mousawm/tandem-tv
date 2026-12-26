@@ -38,6 +38,7 @@ sealed interface Route {
     class Files(val magnet: String, val data: ByteArray?, val name: String) : Route
     class Play(val request: PlayRequest) : Route
     class Remote(val request: PlayRequest) : Route
+    class Pair(val two: Two) : Route
     data class Clips(val title: Title, val clips: List<Clip>) : Route
     data class Trailer(val clip: Clip) : Route
     /** Add-ons to choose from. Keeps what was read and typed while a menu or another page is open. */
@@ -77,7 +78,7 @@ class Screen(val route: Route) { val id = ++count; val focus = FocusMemory(); co
     fun shrink() { val s = top; if (s.route is Route.Play && back()) corner = s }
     fun grow() { corner?.let { corner = null; stack += it } }
     /** Something else that plays takes the corner's place. */
-    private fun clear(r: Route) { if (r is Route.Play || r is Route.Remote || r is Route.Trailer) corner = null }
+    private fun clear(r: Route) { if (r is Route.Play || r is Route.Remote || r is Route.Trailer || r is Route.Pair) corner = null }
     fun go(r: Route) { clear(r); way = 1; stack += Screen(r) }
     fun swap(r: Route) { clear(r); way = 1; stack[stack.lastIndex] = Screen(r) }
     fun back(): Boolean = if (stack.size > 1) { way = -1; stack.removeAt(stack.lastIndex); true } else false
@@ -169,7 +170,7 @@ object Pip {
             }
             // A child whose time is up sees that instead of the page. The player saves the place as it closes.
             val left = app.left
-            if (left != null && left.seconds <= 0) { LaunchedEffect(Unit) { nav.corner = null; while (nav.top.route is Route.Play || nav.top.route is Route.Remote || nav.top.route is Route.Trailer) nav.back() }; FocusScope { KidsDone(app, profile, left) }; return@Box }
+            if (left != null && left.seconds <= 0) { LaunchedEffect(Unit) { nav.corner = null; while (nav.top.route is Route.Play || nav.top.route is Route.Remote || nav.top.route is Route.Trailer || nav.top.route is Route.Pair) nav.back() }; FocusScope { KidsDone(app, profile, left) }; return@Box }
             val screen = nav.top
             BackHandler(nav.stack.size > 1 && screen.route !is Route.Play && screen.route !is Route.Remote) { nav.back() }
             if (!app.pip) StageView(stage)
@@ -187,6 +188,7 @@ object Pip {
                         is Route.Clips -> Arrive(nav.way) { ClipsScreen(nav, r.title, r.clips) }
                         is Route.Whole -> Arrive(nav.way) { WholeScreen(app, nav, r) }
                         is Route.Trailer -> TrailerScreen(r.clip) { if (nav.top === screen) nav.back() }
+                        is Route.Pair -> if (nav.corner == null) PairScreen(app, nav, r.two)
                         is Route.Play -> {}
                     }
                 }
@@ -194,7 +196,7 @@ object Pip {
             // The player has a place of its own above the pages, so it goes on undisturbed while it moves to the corner and back.
             nav.playing?.let { x -> key(x.id) { val tiny = x === nav.corner; val r = x.route as Route.Play; CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
                 Box(if (tiny && !app.pip) Modifier.align(Alignment.BottomEnd).then(if (Form.phone) Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(16.dp, 76.dp).width(208.dp).height(117.dp) else Modifier.padding(28.dp).width(272.dp).height(153.dp)).background(androidx.compose.ui.graphics.Color.Black).border(1.dp, C.raised) else Modifier.fillMaxSize()) {
-                    PlayerScreen(app, r.request, { n -> if (nav.corner === x) nav.corner = Screen(Route.Play(n)) else nav.swap(Route.Play(n)) }, { app.sleepAfter = false; if (nav.corner === x) nav.corner = null else nav.back() }, tiny || app.pip, { q, d -> nav.corner = null; if (nav.top === x) nav.swap(Route.Remote(q.copy(on = d))) else nav.go(Route.Remote(q.copy(on = d))) }) { nav.shrink() }
+                    PlayerScreen(app, r.request, { n -> if (nav.corner === x) nav.corner = Screen(Route.Play(n)) else nav.swap(Route.Play(n)) }, { app.sleepAfter = false; if (nav.corner === x) nav.corner = null else nav.back() }, tiny || app.pip, { q, d -> nav.corner = null; if (nav.top === x) nav.swap(Route.Remote(q.copy(on = d))) else nav.go(Route.Remote(q.copy(on = d))) }, { t -> nav.swap(Route.Pair(Two(r.request.title, t))) }) { nav.shrink() }
                     // A finger brings it back to the whole screen, or puts it away.
                     if (tiny && !app.pip && !Form.tv) { Press("grow", { nav.grow() }, Modifier.fillMaxSize(), round = 0.dp, label = "Full screen") {}; Disc("close", "Stop", { nav.corner = null }, Modifier.align(Alignment.TopEnd).padding(4.dp), 32.dp) }
                 }
