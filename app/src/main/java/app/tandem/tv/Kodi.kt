@@ -37,9 +37,11 @@ object KodiName {
         val tail = file.substringBefore('?').substringAfterLast('/'); val ext = tail.substringAfterLast('.', "").lowercase().takeIf { it in kinds }
         val stem = simple(if (ext != null) tail.substringBeforeLast('.') else tail); val name = simple(title); val y = Regex("""\d{4}""").find(year)?.value.orEmpty()
         val known = words(title).let { w -> w.isEmpty() || w.any { it in words(stem) } }
+        // A film's file that says "Name.2026" names itself, even when that isn't the name Tandem has.
+        val own = y.isNotEmpty() && stem.split('.', '-', '_').let { l -> val at = l.indexOf(y); at > 0 && l.take(at).any { w -> w.length > 1 && w.all(Char::isLetter) } }
         val out = when {
             episode.isNotEmpty() && (!code.containsMatchIn(stem) || !known) -> listOf(name, episode, stem.takeIf { !code.containsMatchIn(it) }.orEmpty())
-            episode.isEmpty() && !known -> listOf(name, y, stem)
+            episode.isEmpty() && !known && !own -> listOf(name, y, stem)
             else -> listOf(stem)
         }
         return out.filter { it.isNotEmpty() }.joinToString(".").ifEmpty { "video" }.take(180).trim('.', '-') + "." + (ext ?: "mkv")
@@ -68,7 +70,7 @@ class KodiDoor(private val app: App) : NanoHTTPD(0) {
     /** `here` is for Kodi on this TV, and not one in another room. */
     fun open(r: PlayRequest, o: Opened, target: String, here: Boolean = false): Place {
         if (!isAlive) start(SOCKET_READ_TIMEOUT, true)
-        val file = o.files.firstOrNull { it.index == o.file }?.name ?: r.source.filename.ifEmpty { r.source.url }
+        val file = o.files.firstOrNull { it.index == o.file }?.name ?: r.source.filename.ifEmpty { android.net.Uri.decode(r.source.url.substringBefore('?').substringAfterLast('/')) }
         val name = KodiName.of(r.title.name, r.title.year, r.episode?.code.orEmpty(), file)
         val key = ByteArray(12).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         // Kodi's subtitle add-ons look for the film's IMDb number in the address.

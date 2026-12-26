@@ -160,8 +160,8 @@ class App : Application(), SingletonImageLoader.Factory {
                 launch { gate.acquire(); try {
                     val m = addons.meta("series", e.title.id) ?: return@launch
                     val now = lib[e.title]
-                    val next = nextEpisode(m, now.videos); NewEpisodes.of(m, now.videos)?.let { fresh += (if (now.title.background.isEmpty()) m.title.copy(type = "series", id = e.title.id) else now.title) to it }
-                    if (next != now.next || now.title.background.isEmpty()) lib.change(m.title.copy(type = "series", id = e.title.id)) { it.copy(next = next) }
+                    val next = nextEpisode(m, now.videos); NewEpisodes.of(m, now.videos)?.let { fresh += (if (now.title.background.isEmpty()) m.title.under(e.title) else now.title) to it }
+                    if (next != now.next || now.title.background.isEmpty()) lib.change(m.title.under(e.title)) { it.copy(next = next) }
                 } finally { gate.release() } }
             }.joinAll()
             newEpisodes = fresh.sortedByDescending { it.second.aired }

@@ -51,6 +51,8 @@ class LiveTest {
 
     @Test fun kodiNames() {
         assertEquals("Heavy.Film.2020.1080p.WEB-DL.mkv", KodiName.of("Heavy Film", "2020", "", "dir/Heavy Film 2020 1080p WEB-DL.mkv"))
+        assertEquals("Ghost.Soldier.2026.4K.mkv", KodiName.of("Archangel", "2026", "", "Ghost Soldier (2026) 4K.mkv"))
+        assertEquals("Archangel.2026.1080p.2026.mkv", KodiName.of("Archangel", "2026", "", "1080p.2026.mkv"))
         assertEquals("Amelie.2001.a1b2.mkv", KodiName.of("Amélie", "2001", "", "a1b2.mkv"))
         assertEquals("The.Show.S01E02.mp4", KodiName.of("The Show", "2010–2014", "S01E02", "02.mp4").replace(".02.mp4", ".mp4"))
         assertEquals("Show.S01E02.720p.mkv", KodiName.of("Show", "", "S01E02", "Show.S01E02.720p.mkv"))

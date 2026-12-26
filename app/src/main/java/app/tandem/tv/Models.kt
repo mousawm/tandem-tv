@@ -19,6 +19,8 @@ data class Title(
     val key get() = "$type/$id"
     /** Trakt, Simkl and MyAnimeList send little more than a name. This adds what an add-on knows. */
     fun with(m: Title) = copy(poster = poster.ifEmpty { m.poster }, background = background.ifEmpty { m.background }, logo = logo.ifEmpty { m.logo }, year = m.year.ifEmpty { year }, rating = m.rating.ifEmpty { rating }, about = m.about.ifEmpty { about }, genres = m.genres.ifEmpty { genres })
+    /** What an add-on says about `t`, under the name it was picked by. Films get renamed, and add-ons can be late to hear. */
+    fun under(t: Title) = copy(type = t.type, id = t.id, name = t.name.ifEmpty { name })
     fun json(): JSONObject = JSONObject().put("type", type).put("id", id).put("name", name).put("poster", poster)
         .put("background", background).put("logo", logo).put("releaseInfo", year).put("imdbRating", rating).put("description", about).put("genres", JSONArray(genres))
 

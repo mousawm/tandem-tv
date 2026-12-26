@@ -282,7 +282,8 @@ class ServicesTest {
         val t = Trakt(settings, net, library, addons, scope, f.url, 1)
         t.watched(film("tt1"), listOf(null), true); t.watchlist(film("tt2"), true); t.scrobble("start", film("tt3"), null, 1f); t.scrobble("stop", film("tt3"), null, 95f); t.rated(film("tt4"), 8); t.watched(show("tt5"), listOf(ep("tt5", 1, 2)), false)
         until("a try") { f.of("POST", "/sync/history").isNotEmpty() }; assertEquals(5, t.waiting); assertTrue(f.of("POST", "/sync/watchlist").isEmpty())
-        t.close()
+        // A try that was already on its way has to arrive first, or it counts as one of the next ones.
+        t.close(); delay(200)
         // The app closes and opens again: it's all still there, and goes out in the order it was made. A change Trakt refuses for good doesn't hold up the rest.
         val again = Trakt(settings, net, library, addons, scope, f.url, 1); assertEquals(5, again.waiting); f.asked.clear(); down = false
         assertFalse(settings.raw("trakt.queue").isNullOrEmpty()); again.sync(); assertEquals(0, again.waiting); assertNull(settings.raw("trakt.queue"))

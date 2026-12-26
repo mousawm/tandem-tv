@@ -338,13 +338,16 @@ private val searchHints = mapOf("" to "Films and shows", "movie" to "Films", "se
     var text by rememberSaveable { mutableStateOf("") }; var asked by rememberSaveable { mutableStateOf("") }; val found = remember { mutableStateListOf<Pair<Catalog, List<Title>>>() }; var busy by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<Title?>(null) }; var kind by rememberSaveable { mutableStateOf("") }; var pick by remember { mutableStateOf(false) }; var anime by remember { mutableStateOf<List<Title>>(emptyList()) }; var failed by remember { mutableStateOf(false) }; var stations by remember { mutableStateOf<List<Title>>(emptyList()) }
     val recent = app.settings.raw("search.recent")?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
-    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { text = it; asked = it; land = true } }
-    val intent = remember { android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM) }
-    val canSpeak = remember { intent.resolveActivity(app.packageManager) != null }
-    fun listen() { runCatching { voice.launch(intent) } }
-    var auto by rememberSaveable { mutableStateOf(false) }
     // The drop-down: open while you type, until you go somewhere else.
-    var drop by rememberSaveable { mutableStateOf(false) }; var typing by remember { mutableStateOf(false) }; var choosing by remember { mutableStateOf(false) }; var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var drop by rememberSaveable { mutableStateOf(false) }
+    fun say(it: String) { text = it; asked = it; drop = false; land = true }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(::say) }
+    val ear = remember { Voice.here(app) }; val window = remember { Voice.window(app) }; val canSpeak = ear || window; var listening by remember { mutableStateOf(false) }
+    fun ask() { runCatching { voice.launch(Voice.ask()) } }
+    fun listen() { if (ear) listening = true else ask() }
+    if (listening) Listen({ listening = false }, if (window) ::ask else null, ::say)
+    var auto by rememberSaveable { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }; var choosing by remember { mutableStateOf(false) }; var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val side = LocalMenu.current; val field = remember { androidx.compose.ui.focus.FocusRequester() }; val below = remember { androidx.compose.ui.focus.FocusRequester() }; val doors = remember { List(Hints.MOST) { androidx.compose.ui.focus.FocusRequester() } }; val hints = nav.hints
     LaunchedEffect(text, kind, drop) { val q = text.trim(); if (drop && nav.hinted != "$kind|$q") { if (q.length < 2) nav.hints = emptyList() else { delay(120); Hints.find(app, q, kind, nav.rows.values.flatten()) { if (!choosing) nav.hints = it }; nav.hinted = "$kind|$q" } } }
     var used by remember { mutableStateOf(false) }; LaunchedEffect(typing || choosing) { if (typing || choosing) used = true else if (used) { delay(200); drop = false } }

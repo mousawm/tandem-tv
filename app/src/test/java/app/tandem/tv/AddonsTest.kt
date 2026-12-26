@@ -86,3 +86,18 @@ class AddonsTest {
         try { a.install("$at/n/manifest.json"); fail() } catch (e: NeedsSetup) { assertEquals("$at/n/configure", e.addon.setup); assertTrue(a.list.isEmpty()) }
     }
 }
+
+class NameTest {
+    @org.junit.Test fun keepsTheNameItWasPickedBy() {
+        val page = Title("movie", "tt1", "Archangel", poster = "p", about = "About")
+        org.junit.Assert.assertEquals(page.copy(name = "Ghost Soldier"), page.under(Title("movie", "tt1", "Ghost Soldier")))
+        org.junit.Assert.assertEquals("Archangel", page.under(Title("movie", "tt1", "")).name)
+    }
+}
+
+class VoiceTest {
+    @org.junit.Test fun saysWhatWentWrong() {
+        org.junit.Assert.assertEquals("Didn't catch that.", Voice.why(7)); org.junit.Assert.assertEquals("Didn't hear anything.", Voice.why(6))
+        org.junit.Assert.assertEquals(Voice.why(2), Voice.why(1)); org.junit.Assert.assertEquals("Voice search didn't start.", Voice.why(99))
+    }
+}

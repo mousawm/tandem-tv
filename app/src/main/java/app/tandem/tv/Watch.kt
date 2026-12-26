@@ -53,8 +53,9 @@ private class FromTheTop(private val list: LazyListState, private val was: andro
     val kid = app.profile?.takeIf { it.age > 0 }?.kid
     var meta by remember { mutableStateOf(app.addons.cachedMeta(r.title.type, r.title.id)) }; var looked by remember { mutableStateOf(meta != null) }
     LaunchedEffect(Unit) { meta = app.addons.meta(r.title.type, r.title.id); looked = true }
-    val m = meta; val t = m?.title?.copy(type = r.title.type, id = r.title.id) ?: r.title
+    val m = meta; val t = r.title.copy(name = r.title.name.ifEmpty { app.library[r.title].title.name }).let { m?.title?.under(it) ?: it }
     val e = app.library[t]
+    LaunchedEffect(t.name) { if (t.name.isNotEmpty() && e.title.name != t.name) app.library.fill(e.title.copy(name = t.name)) }
     var season by rememberSaveable { mutableIntStateOf(-1) }; var menu by remember { mutableStateOf<Episode?>(null) }; var more by remember { mutableStateOf(false) }; var bad by remember { mutableStateOf("") }
     val context = LocalContext.current; var with by remember { mutableStateOf(false) }
     var clips by remember(m?.clips) { mutableStateOf(Clip.order(m?.clips.orEmpty())) }; var alike by remember { mutableStateOf<List<Title>>(emptyList()) }; var hold by remember { mutableStateOf<Title?>(null) }
